@@ -4,8 +4,12 @@ import type {DerivedEndpoints} from '@fluxer/config/src/EndpointDerivation';
 
 type RuntimeEnv = 'development' | 'production' | 'test';
 type DatabaseBackend = 'postgres' | 'cassandra';
+export const KV_MODE_NAMES = ['standalone', 'cluster', 'postgres'] as const;
+type KVModeName = (typeof KV_MODE_NAMES)[number];
+export const STORAGE_BACKEND_NAMES = ['s3', 'filesystem'] as const;
+type StorageBackendName = (typeof STORAGE_BACKEND_NAMES)[number];
 type PublicScheme = 'http' | 'https';
-export const CACHE_PURGE_ADAPTER_NAMES = ['none', 'http'] as const;
+export const CACHE_PURGE_ADAPTER_NAMES = ['none', 'http', 'controller'] as const;
 export type CachePurgeAdapterName = (typeof CACHE_PURGE_ADAPTER_NAMES)[number];
 export const STORE_PRODUCT_SLOT_NAMES = ['monthly', 'yearly', 'gift_1_month', 'gift_1_year'] as const;
 export type StoreProductSlotName = (typeof STORE_PRODUCT_SLOT_NAMES)[number];
@@ -15,6 +19,25 @@ export const TAG_STYLE_NAMES = ['none', 'random'] as const;
 type TagStyleName = (typeof TAG_STYLE_NAMES)[number];
 type SmtpTlsModeName = 'implicit' | 'starttls' | 'opportunistic' | 'none';
 
+export interface VoiceTurnServerConfig {
+	host: string;
+	port: number;
+	protocol: 'udp' | 'tcp' | 'tls';
+	username?: string;
+	credential?: string;
+	secret?: string;
+	ttl?: number;
+}
+
+interface SmtpConfig {
+	host: string;
+	port: number;
+	username: string;
+	password: string;
+	tls_mode?: SmtpTlsModeName;
+	secure?: boolean;
+}
+
 interface InstanceBrandingConfig {
 	product_name: string;
 	icon_url?: string;
@@ -22,6 +45,8 @@ interface InstanceBrandingConfig {
 	logo_url?: string;
 	wordmark_url?: string;
 	favicon_url?: string;
+	favicon_dark_url?: string;
+	sign_in_backdrop_url?: string;
 	theme_color?: string;
 	status_page_url?: string;
 	status_page_incident_history_url?: string;
@@ -42,7 +67,11 @@ export interface MasterConfig {
 	endpoints: DerivedEndpoints;
 	internal: {
 		kv: string;
-		kv_mode: 'standalone' | 'cluster';
+		kv_mode: KVModeName;
+		kv_postgres?: {
+			max_connections?: number;
+			max_bytes?: number;
+		};
 		media_proxy: string;
 	};
 	database: {
@@ -52,6 +81,8 @@ export interface MasterConfig {
 			port: number;
 			keyspace: string;
 			local_dc: string;
+			consistency: string;
+			serial_consistency: string;
 			username: string;
 			password: string;
 		};
@@ -69,6 +100,12 @@ export interface MasterConfig {
 			prepared_statements: boolean;
 		};
 	};
+	storage: {
+		backend: StorageBackendName;
+		root: string;
+		uploads_ttl: string;
+		read_only: boolean;
+	};
 	s3?: {
 		endpoint: string;
 		presigned_url_base?: string;
@@ -82,13 +119,29 @@ export interface MasterConfig {
 			reports: string;
 			harvests: string;
 		};
+		store_id: string;
+		dual_store_enabled: boolean;
+		fallback_reads_enabled: boolean;
+		fallback?: {
+			store_id: string;
+			endpoint: string;
+			presigned_url_base?: string;
+			force_path_style: boolean;
+			region: string;
+			access_key_id: string;
+			secret_access_key: string;
+			bucket_map: string;
+		};
 	};
 	services: {
 		api: {
 			port: number;
+			host?: string;
+			metrics_port?: number;
 			headers_timeout_ms: number;
 			request_timeout_ms: number;
 			max_inflight_requests: number;
+			max_concurrent_form_uploads: number;
 			automated_message_deletion_delay_days: number;
 			ip_ban_exempt_ips: Array<string>;
 			donation_proxy_key: string;
@@ -101,12 +154,15 @@ export interface MasterConfig {
 			presigned_harvest_downloads_enabled: boolean;
 			unfurl_ignored_hosts: Array<string>;
 			app_origin_aliases: Array<string>;
+			discovery_public_endpoint: string;
+			discovery_transport_endpoint: string;
 			worker?: {
 				mode?: 'all_lanes' | 'single_lane' | 'single_task';
 				lane?: 'realtime' | 'unfurl' | 'lifecycle' | 'batch' | 'crosspost';
 				task?: string;
 				enable_cron_scheduler?: boolean;
 				metrics_port?: number;
+				embedded?: boolean;
 				lane_concurrency_overrides?: {
 					realtime?: number;
 					unfurl?: number;
@@ -119,6 +175,12 @@ export interface MasterConfig {
 				enabled?: boolean;
 				stream?: string;
 				skip_buckets?: Array<string>;
+			};
+			cassandra_write_capture?: {
+				mode?: 'off' | 'behind';
+				nats_url?: string;
+				auth_token?: string;
+				stream?: string;
 			};
 		};
 		nats?: {
@@ -145,6 +207,10 @@ export interface MasterConfig {
 		admin: {
 			secret_key_base: string;
 			oauth_client_secret: string;
+			sso: {
+				issuer: string;
+				client_id: string;
+			};
 		};
 	};
 	auth: {
@@ -152,6 +218,17 @@ export interface MasterConfig {
 		connection_initiation_secret: string;
 		profile_pseudonym_secret: string;
 		sso_allow_private_addresses: boolean;
+		sso: {
+			enabled: boolean | null;
+			enforced: boolean | null;
+			auto_provision: boolean | null;
+			issuer: string;
+			client_id: string;
+			client_secret: string;
+			scope: string;
+			display_name: string;
+			allowed_domains: Array<string>;
+		};
 		passkeys: {
 			rp_name: string;
 			rp_id: string;
@@ -180,18 +257,17 @@ export interface MasterConfig {
 		email: {
 			enabled: boolean;
 			provider: 'smtp' | 'none';
+			delivery?: 'off' | 'smtp';
 			from_email: string;
 			from_name: string;
 			reply_to_email: string;
+			support_alert_email?: string;
 			app_base_url: string;
 			webhook_secret?: string;
-			smtp?: {
-				host: string;
-				port: number;
-				username: string;
-				password: string;
-				tls_mode?: SmtpTlsModeName;
-				secure?: boolean;
+			smtp?: SmtpConfig;
+			fallback?: {
+				domains: Array<string>;
+				smtp: SmtpConfig & {headers?: Record<string, string>};
 			};
 		};
 		voice: {
@@ -200,6 +276,7 @@ export interface MasterConfig {
 			api_secret: string;
 			url: string;
 			internal_url: string;
+			bundled?: boolean;
 			default_region?: {
 				id: string;
 				name: string;
@@ -208,9 +285,14 @@ export interface MasterConfig {
 				longitude: number;
 			};
 			p2p_stun_urls?: Array<string>;
+			turn_servers?: Array<VoiceTurnServerConfig>;
+			join_allow_private_endpoints?: boolean;
+			health_interval_ms?: number;
+			participant_sweep_enabled?: boolean;
+			participant_sweep_dry_run?: boolean;
 		};
 		search: {
-			engine: 'elasticsearch' | 'meilisearch';
+			engine: 'elasticsearch' | 'meilisearch' | 'none';
 			url: string;
 			api_key: string;
 			username: string;
@@ -236,9 +318,17 @@ export interface MasterConfig {
 		youtube: {
 			api_key: string;
 		};
+		unfurl: {
+			enabled: boolean;
+		};
 		cache_purge: {
 			adapter: CachePurgeAdapterName;
 			http: {
+				endpoint: string;
+				token: string;
+				timeout_ms: number;
+			};
+			controller: {
 				endpoint: string;
 				token: string;
 				timeout_ms: number;
@@ -249,20 +339,6 @@ export interface MasterConfig {
 		};
 		breached_password_check: {
 			enabled?: boolean;
-		};
-		push: {
-			apns: {
-				enabled: boolean;
-				team_id?: string;
-				key_id?: string;
-				private_key?: string;
-				private_key_path?: string;
-				apps?: Array<{
-					app_id?: string;
-					topic?: string;
-					environment?: 'production' | 'development';
-				}>;
-			};
 		};
 		app_store: {
 			enabled: boolean;
@@ -287,10 +363,12 @@ export interface MasterConfig {
 			products?: Record<string, StoreProductSlotName>;
 			push_audience?: string;
 			push_service_account_email?: string;
+			self_service_refunds: boolean;
 		};
 		store_billing: {
 			sandbox_user_ids?: Array<string>;
 			sandbox_entitles_all: boolean;
+			sandbox_subscriptions: boolean;
 		};
 	};
 	instance: {
@@ -301,9 +379,31 @@ export interface MasterConfig {
 		branding: InstanceBrandingConfig;
 		setup: {
 			configured: boolean;
+			token?: string;
+			install_method?: string;
+			command?: string;
 		};
 		account_identity: AccountIdentityModeName | null;
 		tag_style: TagStyleName | null;
+		age_policy: {
+			enabled?: boolean;
+			restricted_regions?: Array<string>;
+		};
+	};
+	payment_disputes: {
+		closure_effective_at?: string;
+	};
+	operator_pass: {
+		now_override?: string;
+		labs_guild_id?: string;
+		labs_operator_role_id?: string;
+		labs_visionary_role_id?: string;
+		labs_operators_channel_id?: string;
+		release_lists?: string;
+		withdrawal_countries?: string;
+		localized_prices_enabled?: Partial<Record<string, boolean>>;
+		wall_tiers?: string;
+		max_quantity?: number;
 	};
 	dev: {
 		relax_registration_rate_limits: boolean;
@@ -325,10 +425,9 @@ export interface MasterConfig {
 	};
 	attachment_decay_enabled: boolean;
 	deletion_grace_period_hours: number;
-	inactivity_deletion_threshold_days: number;
+	inactivity_deletion_threshold_days?: number;
 	report_retention: {
 		days: number;
-		resolved_days: number | null;
 		dry_run: boolean;
 	};
 }

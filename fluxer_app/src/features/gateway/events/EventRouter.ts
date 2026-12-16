@@ -50,8 +50,8 @@ import {handleRecentMentionDelete} from '@app/features/messaging/events/RecentMe
 import {handleSavedMessageCreate} from '@app/features/messaging/events/SavedMessageCreate';
 import {handleSavedMessageDelete} from '@app/features/messaging/events/SavedMessageDelete';
 import {handleTypingStart} from '@app/features/messaging/events/TypingStart';
+import {handleOperatorPassUpdate} from '@app/features/premium/events/OperatorPassUpdate';
 import {handlePresenceUpdate} from '@app/features/presence/events/PresenceUpdate';
-import {handlePresenceUpdateBulk} from '@app/features/presence/events/PresenceUpdateBulk';
 import {handleRelationshipAdd} from '@app/features/relationship/events/RelationshipAdd';
 import {handleRelationshipRemove} from '@app/features/relationship/events/RelationshipRemove';
 import {handleRelationshipUpdate} from '@app/features/relationship/events/RelationshipUpdate';
@@ -108,6 +108,7 @@ export function createHandlerRegistry(): GatewayHandlerRegistry {
 	registry.set('USER_GUILD_SETTINGS_UPDATE', handleUserGuildSettingsUpdate as GatewayEventHandler);
 	registry.set('USER_PINNED_DMS_UPDATE', handleUserPinnedDmsUpdate as GatewayEventHandler);
 	registry.set('USER_NOTE_UPDATE', handleUserNoteUpdate as GatewayEventHandler);
+	registry.set('OPERATOR_PASS_UPDATE', handleOperatorPassUpdate as GatewayEventHandler);
 	registry.set('USER_CONNECTIONS_UPDATE', handleUserConnectionsUpdate as GatewayEventHandler);
 	registry.set('WEBAUTHN_CREDENTIALS_UPDATE', handleWebAuthnCredentialsUpdate as GatewayEventHandler);
 	registry.set('GUILD_CREATE', handleGuildCreate as GatewayEventHandler);
@@ -162,7 +163,6 @@ export function createHandlerRegistry(): GatewayHandlerRegistry {
 	registry.set('SAVED_MESSAGE_CREATE', handleSavedMessageCreate as GatewayEventHandler);
 	registry.set('SAVED_MESSAGE_DELETE', handleSavedMessageDelete as GatewayEventHandler);
 	registry.set('PRESENCE_UPDATE', handlePresenceUpdate as GatewayEventHandler);
-	registry.set('PRESENCE_UPDATE_BULK', handlePresenceUpdateBulk as GatewayEventHandler);
 	registry.set('VOICE_STATE_UPDATE', handleVoiceStateUpdate as GatewayEventHandler);
 	registry.set('VOICE_SERVER_UPDATE', handleVoiceServerUpdate as GatewayEventHandler);
 	registry.set('VOICE_SIGNAL', handleVoiceSignal as GatewayEventHandler);

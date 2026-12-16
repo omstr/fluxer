@@ -65,25 +65,15 @@ export interface MediaProxySniffResponse {
 	content_type: string | null;
 }
 
-export type MediaProxyFrameRequest =
-	| {
-			type: 'upload';
-			upload_filename: string;
-	  }
-	| {
-			type: 's3';
-			bucket: string;
-			key: string;
-	  };
-
-interface MediaProxyFrameData {
-	timestamp: number;
-	mime_type: string;
-	base64: string;
+export interface MediaProxyStorageObject {
+	bucket: string;
+	key: string;
 }
 
-export interface MediaProxyFrameResponse {
-	frames: Array<MediaProxyFrameData>;
+export interface MediaProxyStrippedObject {
+	contentType: string;
+	width?: number;
+	height?: number;
 }
 
 export abstract class IMediaService {
@@ -94,9 +84,15 @@ export abstract class IMediaService {
 
 	abstract getExternalMediaProxyURL(url: string): string;
 
-	abstract getThumbnail(uploadFilename: string): Promise<Buffer | null>;
-
 	abstract sniffUpload(uploadFilename: string): Promise<MediaProxySniffResponse | null>;
 
-	abstract extractFrames(request: MediaProxyFrameRequest): Promise<MediaProxyFrameResponse>;
+	abstract stripObjectMetadata(
+		source: MediaProxyStorageObject,
+		contentType: string,
+		outputPath: string,
+	): Promise<MediaProxyStrippedObject | null>;
+
+	abstract stripImageMetadata(image: Uint8Array): Promise<Uint8Array | null>;
+
+	abstract getAudioDurationSeconds(base64: string): Promise<number | null>;
 }

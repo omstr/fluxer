@@ -50,7 +50,7 @@ export interface StalledVideoDecoderInfo {
 	framesDropped: number | null;
 }
 
-export interface InboundVideoDecodeSample {
+interface InboundVideoDecodeSample {
 	codec: VideoCodec | null;
 	mimeType?: string;
 	atMs: number;
@@ -67,7 +67,7 @@ export interface InboundVideoDecodeSample {
 	powerEfficientDecoder: boolean | null;
 }
 
-export interface InboundVideoDecodeHealth {
+interface InboundVideoDecodeHealth {
 	codec: VideoCodec | null;
 	intervalMs: number;
 	decodedFps: number | null;
@@ -142,7 +142,7 @@ function collectInboundVideoStats(stats: RTCStatsReport): {
 	return {codecs, reports};
 }
 
-export function findInboundVideoDecodeSample(stats: RTCStatsReport): InboundVideoDecodeSample | null {
+function findInboundVideoDecodeSample(stats: RTCStatsReport): InboundVideoDecodeSample | null {
 	const {codecs, reports} = collectInboundVideoStats(stats);
 	for (const report of reports) {
 		if (getStatsKind(report, codecs) !== 'video') continue;
@@ -179,7 +179,7 @@ function findSoftwareVideoDecoder(sample: InboundVideoDecodeSample): SoftwareVid
 	};
 }
 
-export function findStalledVideoDecoder(sample: InboundVideoDecodeSample): StalledVideoDecoderInfo | null {
+function findStalledVideoDecoder(sample: InboundVideoDecodeSample): StalledVideoDecoderInfo | null {
 	if (sample.codec === null) return null;
 	if (sample.framesDecoded !== 0) return null;
 	if (sample.keyFramesDecoded !== 0) return null;
@@ -289,7 +289,7 @@ export function monitorScreenShareDecodeHealth(
 		}
 		if (isFrozen && health.framesDecodedDelta !== null && health.framesDecodedDelta > 0) {
 			isFrozen = false;
-			logger.info('Screen share video decoding resumed', health);
+			logger.debug('Screen share video decoding resumed', health);
 			return;
 		}
 		logger.debug('Screen share video decode health', health);

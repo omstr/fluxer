@@ -51,7 +51,7 @@ function createStubUser(): User {
 
 describe('mapUserToAdminResponse', () => {
 	test('includes the current activity payloads from the gateway service', async () => {
-		const response = await mapUserToAdminResponse(createStubUser(), undefined, undefined, {
+		const response = await mapUserToAdminResponse(createStubUser(), undefined, undefined, undefined, {
 			getCurrentActivities: async () => [
 				{name: 'Test Activity', type: 0, details: 'Queueing'},
 				{name: 'Tauon', type: 2, details: 'Track'},
@@ -65,7 +65,7 @@ describe('mapUserToAdminResponse', () => {
 	});
 
 	test('falls back to an empty list when the gateway has no visible activity', async () => {
-		const response = await mapUserToAdminResponse(createStubUser(), undefined, undefined, {
+		const response = await mapUserToAdminResponse(createStubUser(), undefined, undefined, undefined, {
 			getCurrentActivities: async () => [],
 		} as never);
 
@@ -75,7 +75,7 @@ describe('mapUserToAdminResponse', () => {
 	test.each([new GatewayTimeoutError(), new BadGatewayError(), new ServiceUnavailableError()])(
 		'falls back to an empty list when gateway activity lookup fails with %s',
 		async (error) => {
-			const response = await mapUserToAdminResponse(createStubUser(), undefined, undefined, {
+			const response = await mapUserToAdminResponse(createStubUser(), undefined, undefined, undefined, {
 				getCurrentActivities: async () => {
 					throw error;
 				},
@@ -87,7 +87,7 @@ describe('mapUserToAdminResponse', () => {
 
 	test('rethrows unexpected gateway errors', async () => {
 		await expect(
-			mapUserToAdminResponse(createStubUser(), undefined, undefined, {
+			mapUserToAdminResponse(createStubUser(), undefined, undefined, undefined, {
 				getCurrentActivities: async () => {
 					throw new Error('boom');
 				},
@@ -100,6 +100,7 @@ describe('mapUserToAdminResponse', () => {
 
 		const response = await mapUserToAdminResponse(
 			createStubUser(),
+			undefined,
 			undefined,
 			undefined,
 			{

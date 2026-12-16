@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 const MIN_BUFFERED_RANGE_SECONDS = 1;
+const STORED_DURATION_TOLERANCE_SECONDS = 1;
 
 export const EMPTY_BUFFERED_SPANS: ReadonlyArray<BufferedSpanFraction> = Object.freeze([]);
 
@@ -59,6 +60,12 @@ export function getEffectiveMediaDuration(media: HTMLMediaElement | null | undef
 	return (
 		getFiniteMediaDuration(media) || (Number.isFinite(fallbackDuration) && fallbackDuration > 0 ? fallbackDuration : 0)
 	);
+}
+
+export function resolveStoredMediaDuration(mediaDuration: number, storedDuration: number): number {
+	if (!Number.isFinite(storedDuration) || storedDuration <= 0) return mediaDuration;
+	if (!Number.isFinite(mediaDuration) || mediaDuration <= 0) return storedDuration;
+	return Math.abs(mediaDuration - storedDuration) <= STORED_DURATION_TOLERANCE_SECONDS ? mediaDuration : storedDuration;
 }
 
 export function getSeekPercentageFromClientX(clientX: number, rect: Pick<DOMRect, 'left' | 'width'>): number {
@@ -155,14 +162,10 @@ export function detachMediaElementSource(media: HTMLMediaElement | null | undefi
 export function resolveDoubleTapSeekDirection(
 	previousTap: SeekTapPoint | null,
 	currentTap: SeekTapPoint,
-	options: {
-		maxIntervalMs?: number;
-		sideZoneRatio?: number;
-	} = {},
 ): SeekDirection | null {
-	const {maxIntervalMs = 360, sideZoneRatio = 0.42} = options;
+	const sideZoneRatio = 0.42;
 	if (!previousTap) return null;
-	if (currentTap.time - previousTap.time > maxIntervalMs) return null;
+	if (currentTap.time - previousTap.time > 360) return null;
 	if (currentTap.width <= 0 || previousTap.width <= 0) return null;
 
 	const currentRatio = currentTap.x / currentTap.width;

@@ -8,7 +8,6 @@ import {
 	getPremiumPaymentRecoveryGraceMs,
 	isSignInRefused,
 	isTemporarilyBanned,
-	PREMIUM_GRACE_PERIOD_MS,
 } from '@app/api/user/UserHelpers';
 import {PremiumFlags, UserFlags, UserPremiumTypes} from '@fluxer/constants/src/UserConstants';
 import {describe, expect, it} from 'vitest';
@@ -90,7 +89,7 @@ describe('getBadgePremiumType', () => {
 describe('account standing', () => {
 	const hour = 3_600_000;
 	function standing(flags: bigint, tempBannedUntil: Date | null = null, deletionStartedAt: Date | null = null) {
-		return {flags, tempBannedUntil, deletionStartedAt};
+		return {isBot: false, isSystem: false, flags, tempBannedUntil, deletionStartedAt};
 	}
 	it('treats an active temporary ban as a refused sign-in', () => {
 		const banned = standing(UserFlags.DISABLED, new Date(Date.now() + hour));
@@ -118,6 +117,10 @@ describe('account standing', () => {
 		expect(isSignInRefused(standing(0n))).toBe(false);
 		expect(canOwnerRunBots(standing(0n))).toBe(true);
 	});
+	it('stops bots of a limited owner unless the owner is exempt', () => {
+		expect(canOwnerRunBots(standing(UserFlags.ACCOUNT_LIMITED))).toBe(false);
+		expect(canOwnerRunBots(standing(UserFlags.ACCOUNT_LIMITED | UserFlags.LIMIT_EXEMPT))).toBe(true);
+	});
 });
 
 describe('premium grace lengths', () => {
@@ -127,9 +130,5 @@ describe('premium grace lengths', () => {
 		expect(getPremiumPaymentRecoveryGraceMs('yearly')).toBe(14 * day);
 		expect(getPremiumPaymentRecoveryGraceMs(null)).toBe(7 * day);
 		expect(getPremiumPaymentRecoveryGraceMs(undefined)).toBe(7 * day);
-	});
-
-	it('keeps the fallback grace at 3 days', () => {
-		expect(PREMIUM_GRACE_PERIOD_MS).toBe(3 * 24 * 60 * 60 * 1000);
 	});
 });

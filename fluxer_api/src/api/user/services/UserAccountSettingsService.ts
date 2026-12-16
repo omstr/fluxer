@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {createHash} from 'node:crypto';
 import {
 	type ChannelID,
 	createChannelID,
@@ -11,6 +12,7 @@ import {
 import type {ChannelOverride, UserGuildSettingsRow} from '@app/api/database/types/UserTypes';
 import {type ThreadViewer, viewerActive} from '@app/api/experiment/ChannelThreadsGate';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
+import {guildVisitRepository} from '@app/api/guild/visits/GuildVisitorAccess';
 import type {IGatewayService} from '@app/api/infrastructure/IGatewayService';
 import type {UserCacheService} from '@app/api/infrastructure/UserCacheService';
 import type {LimitConfigService} from '@app/api/limits/LimitConfigService';
@@ -19,12 +21,12 @@ import type {GuildChannelOverride} from '@app/api/models/GuildChannelOverride';
 import type {User} from '@app/api/models/User';
 import type {UserGuildSettings} from '@app/api/models/UserGuildSettings';
 import type {UserSettings} from '@app/api/models/UserSettings';
+import type {OperatorPassLabsRoleService} from '@app/api/operator_pass/OperatorPassLabsRole';
 import type {UserRepository} from '@app/api/user/repositories/UserRepository';
 import {CustomStatusValidator} from '@app/api/user/services/CustomStatusValidator';
 import type {UserAccountUpdatePropagator} from '@app/api/user/services/UserAccountUpdatePropagator';
-import {getCachedUserPartialResponse} from '@app/api/user/UserCacheHelpers';
 import {controlUserGuildSettingsView} from '@app/api/user/UserGuildSettingsThreadView';
-import {mapRelationshipToResponse} from '@app/api/user/UserMappers';
+import {dispatchUserUpdate, mapRelationshipToResponse} from '@app/api/user/UserMappers';
 import {dedupeGuildFolders} from '@app/api/user/utils/GuildFolderUtils';
 import {canUserAccessNsfwContent} from '@app/api/utils/AgeUtils';
 import {CHANNEL_OVERRIDE_FLAG_MASK} from '@fluxer/constants/src/ThreadConstants';
@@ -41,6 +43,8 @@ import {
 } from '@fluxer/constants/src/UserConstants';
 import {ValidationErrorCodes} from '@fluxer/constants/src/ValidationErrorCodes';
 import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidationError';
+import {UnknownGuildError} from '@fluxer/errors/src/domains/guild/UnknownGuildError';
+import {SyncedPreferencesConflictError} from '@fluxer/errors/src/domains/user/SyncedPreferencesConflictError';
 import {UnknownUserError} from '@fluxer/errors/src/domains/user/UnknownUserError';
 import {ValidationError} from '@fluxer/errors/src/ValidationError';
 import {
@@ -54,16 +58,20 @@ import type {
 	UserGuildSettingsUpdateRequest,
 	UserSettingsUpdateRequest,
 } from '@fluxer/schema/src/domains/user/UserRequestSchemas';
+import type {ICacheService} from '@pkgs/cache/src/ICacheService';
+
+const VOICE_ACTIVITY_SHARING_LOCK_TTL_SECONDS = 60;
 
 interface UserAccountSettingsServiceDeps {
 	userAccountRepository: UserRepository;
-	userSettingsRepository: UserRepository;
-	userRelationshipRepository: UserRepository;
+
 	updatePropagator: UserAccountUpdatePropagator;
 	gatewayService: IGatewayService;
 	userCacheService: UserCacheService;
 	guildRepository: GuildRepository;
 	limitConfigService: LimitConfigService;
+	cacheService: ICacheService;
+	labsRoleService: Pick<OperatorPassLabsRoleService, 'resyncLabsRoles'> | null;
 }
 
 export class UserAccountSettingsService {
@@ -78,7 +86,7 @@ export class UserAccountSettingsService {
 	}
 
 	async findSettings(userId: UserID): Promise<UserSettings> {
-		const userSettings = await this.deps.userSettingsRepository.findSettings(userId);
+		const userSettings = await this.deps.userAccountRepository.findSettings(userId);
 		if (!userSettings) throw new UnknownUserError();
 		return userSettings;
 	}
@@ -86,11 +94,11 @@ export class UserAccountSettingsService {
 	async updateSettings(params: {
 		userId: UserID;
 		data: UserSettingsUpdateRequest;
-		dateOfBirth?: string | null;
+		ageUser: Pick<User, 'dateOfBirth'>;
 		flags?: bigint;
 	}): Promise<UserSettings> {
-		const {userId, data, dateOfBirth, flags = 0n} = params;
-		const currentSettings = await this.deps.userSettingsRepository.findSettings(userId);
+		const {userId, data, ageUser, flags = 0n} = params;
+		const currentSettings = await this.deps.userAccountRepository.findSettings(userId);
 		if (!currentSettings) {
 			throw new UnknownUserError();
 		}
@@ -191,6 +199,8 @@ export class UserAccountSettingsService {
 		}
 		if (data.afk_timeout !== undefined) updatedRowData.afk_timeout = data.afk_timeout;
 		if (data.time_format !== undefined) updatedRowData.time_format = data.time_format;
+		if (data.timestamp_format !== undefined) updatedRowData.timestamp_format = data.timestamp_format;
+		if (data.regional_format !== undefined) updatedRowData.regional_format = data.regional_format;
 		if (data.developer_mode !== undefined) updatedRowData.developer_mode = data.developer_mode;
 		if (data.trusted_domains !== undefined) {
 			const domainsSet = new Set(data.trusted_domains);
@@ -206,7 +216,7 @@ export class UserAccountSettingsService {
 		if (data.default_hide_muted_channels !== undefined) {
 			updatedRowData.default_hide_muted_channels = data.default_hide_muted_channels;
 		}
-		const userIsAdult = canUserAccessNsfwContent({isBot: false, dateOfBirth});
+		const userIsAdult = canUserAccessNsfwContent({isBot: false, ...ageUser});
 		if (userIsAdult) {
 			if (data.sensitive_content_friend_dm_filter !== undefined) {
 				updatedRowData.sensitive_content_friend_dm_filter = data.sensitive_content_friend_dm_filter;
@@ -216,6 +226,9 @@ export class UserAccountSettingsService {
 			}
 			if (data.sensitive_content_guild_filter !== undefined) {
 				updatedRowData.sensitive_content_guild_filter = data.sensitive_content_guild_filter;
+			}
+			if (data.allow_mature_content_on_ios !== undefined) {
+				updatedRowData.allow_mature_content_on_ios = data.allow_mature_content_on_ios;
 			}
 		} else {
 			if (data.sensitive_content_friend_dm_filter !== undefined) {
@@ -251,6 +264,16 @@ export class UserAccountSettingsService {
 					'Non-adult users cannot modify the guild content filter',
 				);
 			}
+			if (data.allow_mature_content_on_ios === true) {
+				throw ValidationError.fromPath(
+					'allow_mature_content_on_ios',
+					'AGE_RESTRICTED',
+					'Non-adult users cannot allow 18+ content on iOS',
+				);
+			}
+			if (data.allow_mature_content_on_ios === false) {
+				updatedRowData.allow_mature_content_on_ios = false;
+			}
 		}
 		if (isStaffUser) {
 			if (data.suppress_unprivileged_self_mentions !== undefined) {
@@ -270,14 +293,25 @@ export class UserAccountSettingsService {
 			updatedRowData.staff_dm_access_user_ids = null;
 		}
 		if (data.synced_preferences !== undefined) {
+			if (
+				data.synced_preferences_base_hash !== undefined &&
+				data.synced_preferences_base_hash !== hashSyncedPreferencesSnapshot(currentSettings.syncedPreferences)
+			) {
+				throw new SyncedPreferencesConflictError();
+			}
 			updatedRowData.synced_preferences = normalizeSyncedPreferencesSnapshot(data.synced_preferences);
 		}
 		if (data.activity_visibility !== undefined) {
 			updatedRowData.activity_visibility = data.activity_visibility;
 		}
-		await this.deps.userSettingsRepository.upsertSettings(updatedRowData);
-		const updatedSettings = await this.findSettings(userId);
+		const updatedSettings = await this.deps.userAccountRepository.upsertSettings(
+			updatedRowData,
+			currentSettings.toRow(),
+		);
 		await this.deps.updatePropagator.dispatchUserSettingsUpdate({userId, settings: updatedSettings});
+		if (updatedSettings.profilePrivacy !== currentSettings.profilePrivacy) {
+			await this.deps.labsRoleService?.resyncLabsRoles(userId);
+		}
 		if (localeChanged) {
 			const user = await this.deps.userAccountRepository.findUnique(userId);
 			if (user) {
@@ -286,14 +320,10 @@ export class UserAccountSettingsService {
 					{locale: data.locale},
 					user.toRow(),
 				);
-				await this.deps.updatePropagator.dispatchUserUpdate(updatedUser);
+				await dispatchUserUpdate(this.deps.gatewayService, updatedUser);
 			}
 		}
 		return updatedSettings;
-	}
-
-	async findGuildSettings(userId: UserID, guildId: GuildID | null): Promise<UserGuildSettings | null> {
-		return await this.deps.userSettingsRepository.findGuildSettings(userId, guildId);
 	}
 
 	async updateGuildSettings(params: {
@@ -303,7 +333,11 @@ export class UserAccountSettingsService {
 		viewer?: ThreadViewer;
 	}): Promise<UserGuildSettings> {
 		const {userId, guildId, data} = params;
-		const currentSettings = await this.deps.userSettingsRepository.findGuildSettings(userId, guildId);
+		const currentSettings = await this.deps.userAccountRepository.findGuildSettings(userId, guildId);
+		if (guildId !== null && !currentSettings) {
+			if (!(await this.canCreateGuildSettings(userId, guildId))) throw new UnknownGuildError();
+			await this.deleteGuildSettingsOutsideCurrentGuilds(userId, guildId);
+		}
 		const resolvedGuildId = guildId ?? createGuildID(0n);
 		const baseRow: UserGuildSettingsRow = currentSettings
 			? {
@@ -347,11 +381,10 @@ export class UserAccountSettingsService {
 			const channelOverrides = new Map<ChannelID, ChannelOverride>();
 			for (const [channelIdStr, override] of Object.entries(data.channel_overrides ?? {})) {
 				const channelId = createChannelID(BigInt(channelIdStr));
-				const flags = flagsWritable
-					? override.flags !== undefined
+				const flags =
+					flagsWritable && override.flags !== undefined
 						? override.flags & CHANNEL_OVERRIDE_FLAG_MASK
-						: previousOverrides.get(channelId)?.flags
-					: previousOverrides.get(channelId)?.flags;
+						: previousOverrides.get(channelId)?.flags;
 				channelOverrides.set(channelId, {
 					collapsed: override.collapsed,
 					message_notifications: override.message_notifications,
@@ -374,9 +407,28 @@ export class UserAccountSettingsService {
 			}
 			updatedRowData.channel_overrides = channelOverrides.size > 0 ? channelOverrides : null;
 		}
-		const updatedSettings = await this.deps.userSettingsRepository.upsertGuildSettings(updatedRowData);
+		const updatedSettings = await this.deps.userAccountRepository.upsertGuildSettings(updatedRowData);
 		await this.deps.updatePropagator.dispatchUserGuildSettingsUpdate({userId, settings: updatedSettings});
 		return updatedSettings;
+	}
+
+	private async canCreateGuildSettings(userId: UserID, guildId: GuildID): Promise<boolean> {
+		if (await this.deps.guildRepository.getMember(guildId, userId)) return true;
+		return (await guildVisitRepository().get(userId, guildId)) !== null;
+	}
+
+	private async deleteGuildSettingsOutsideCurrentGuilds(userId: UserID, guildId: GuildID): Promise<void> {
+		const [rows, memberGuildIds, visits] = await Promise.all([
+			this.deps.userAccountRepository.findAllGuildSettings(userId),
+			this.deps.userAccountRepository.getUserGuildIds(userId),
+			guildVisitRepository().list(userId),
+		]);
+		const keep = new Set<GuildID>([createGuildID(0n), guildId, ...memberGuildIds, ...visits.map((v) => v.guild_id)]);
+		await Promise.all(
+			rows
+				.filter((row) => !keep.has(row.guildId))
+				.map((row) => this.deps.userAccountRepository.deleteGuildSettings(userId, row.guildId)),
+		);
 	}
 
 	private normalizeIncomingCallFlags(flags: number): number {
@@ -421,9 +473,29 @@ export class UserAccountSettingsService {
 		shareVoiceActivity: boolean;
 		requestCache: RequestCache;
 	}): Promise<User> {
+		const lockKey = `voice_activity_sharing_change:${params.userId}`;
+		const token = await this.deps.cacheService.acquireLock(lockKey, VOICE_ACTIVITY_SHARING_LOCK_TTL_SECONDS);
+		if (!token) {
+			throw InputValidationError.fromCode(
+				'share_voice_activity',
+				ValidationErrorCodes.VOICE_ACTIVITY_SHARING_ON_COOLDOWN,
+				{retry_after: VOICE_ACTIVITY_SHARING_LOCK_TTL_SECONDS},
+			);
+		}
+		try {
+			return await this.applyVoiceActivitySharingDefault(params);
+		} finally {
+			await this.deps.cacheService.releaseLock(lockKey, token);
+		}
+	}
+
+	private async applyVoiceActivitySharingDefault(params: {
+		userId: UserID;
+		shareVoiceActivity: boolean;
+		requestCache: RequestCache;
+	}): Promise<User> {
 		const {userId, shareVoiceActivity, requestCache} = params;
-		const user = await this.deps.userAccountRepository.findUnique(userId);
-		if (!user) throw new UnknownUserError();
+		const user = await this.deps.userAccountRepository.findUniqueAssert(userId);
 		const lastChange = user.lastVoiceActivitySharingChangeAt;
 		const now = new Date();
 		if (lastChange != null) {
@@ -437,7 +509,7 @@ export class UserAccountSettingsService {
 				);
 			}
 		}
-		const currentSettings = await this.deps.userSettingsRepository.findSettings(userId);
+		const currentSettings = await this.deps.userAccountRepository.findSettings(userId);
 		if (!currentSettings) throw new UnknownUserError();
 		const settingsUnchanged = currentSettings.defaultShareVoiceActivity === shareVoiceActivity;
 		const updatedSettingsRow = {
@@ -445,24 +517,21 @@ export class UserAccountSettingsService {
 			user_id: userId,
 			default_share_voice_activity: shareVoiceActivity,
 		};
-		await this.deps.userSettingsRepository.upsertSettings(updatedSettingsRow);
-		const updatedSettings = await this.findSettings(userId);
-		const updatedFriendRows = await this.deps.userRelationshipRepository.bulkUpdateFriendShareVoiceActivity(
+		const updatedSettings = await this.deps.userAccountRepository.upsertSettings(
+			updatedSettingsRow,
+			currentSettings.toRow(),
+		);
+		const updatedFriendRows = await this.deps.userAccountRepository.bulkUpdateFriendShareVoiceActivity(
 			userId,
 			shareVoiceActivity,
 		);
-		const userPartialResolver = (id: UserID) =>
-			getCachedUserPartialResponse({
-				userId: id,
-				userCacheService: this.deps.userCacheService,
-				requestCache,
-			});
+		const userPartialResolver = (id: UserID) => this.deps.userCacheService.getUserPartialResponse(id, requestCache);
 		await Promise.all(
 			updatedFriendRows.flatMap((friendRel) => {
 				const dispatches: Array<Promise<unknown>> = [];
 				dispatches.push(
 					(async () => {
-						const inverse = await this.deps.userRelationshipRepository.getRelationship(
+						const inverse = await this.deps.userAccountRepository.getRelationship(
 							friendRel.targetUserId,
 							userId,
 							RelationshipTypes.FRIEND,
@@ -480,12 +549,12 @@ export class UserAccountSettingsService {
 				);
 				dispatches.push(
 					(async () => {
-						const inverseForFriend = await this.deps.userRelationshipRepository.getRelationship(
+						const inverseForFriend = await this.deps.userAccountRepository.getRelationship(
 							userId,
 							friendRel.targetUserId,
 							RelationshipTypes.FRIEND,
 						);
-						const friendOwnRow = await this.deps.userRelationshipRepository.getRelationship(
+						const friendOwnRow = await this.deps.userAccountRepository.getRelationship(
 							friendRel.targetUserId,
 							userId,
 							RelationshipTypes.FRIEND,
@@ -511,12 +580,16 @@ export class UserAccountSettingsService {
 			user.toRow(),
 		);
 		const finalUser = updatedUser ?? user;
-		await this.deps.updatePropagator.dispatchUserUpdate(finalUser);
+		await dispatchUserUpdate(this.deps.gatewayService, finalUser);
 		if (!settingsUnchanged) {
 			await this.deps.updatePropagator.dispatchUserSettingsUpdate({userId, settings: updatedSettings});
 		}
 		return finalUser;
 	}
+}
+
+function hashSyncedPreferencesSnapshot(stored: string): string {
+	return createHash('sha256').update(Buffer.from(stored, 'base64')).digest('hex');
 }
 
 function normalizeSyncedPreferencesSnapshot(value: string | null | undefined): string | null {

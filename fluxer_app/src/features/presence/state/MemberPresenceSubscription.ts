@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import GatewayConnection from '@app/features/gateway/transport/GatewayConnection';
+import GatewaySessions from '@app/features/gateway/transport/GatewaySessionPool';
+import Guilds from '@app/features/guild/state/Guilds';
 import {AccountScopedWork} from '@app/features/platform/state/AccountScopedWork';
 import {makeAutoObservable, runInAction} from 'mobx';
 
@@ -154,7 +155,7 @@ class MemberPresenceSubscription {
 		}
 		this.unsubscribeTimeouts.clear();
 		this.subscriptionRefs.clear();
-		const socket = GatewayConnection.socket;
+		const socket = GatewaySessions.foregroundConnection.socket;
 		const guildIds = Array.from(this.subscriptions.keys());
 		const previousActive = this.activeGuildId;
 		if (socket) {
@@ -255,8 +256,8 @@ class MemberPresenceSubscription {
 	}
 
 	private syncToGatewayImmediate(guildId: string): void {
-		const socket = GatewayConnection.socket;
-		if (!socket) {
+		const socket = GatewaySessions.foregroundConnection.socket;
+		if (!socket || Guilds.getGuild(guildId)?.visiting === true) {
 			return;
 		}
 		const guildSubs = this.subscriptions.get(guildId);

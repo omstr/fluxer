@@ -3,7 +3,8 @@
 import {getKvMeta} from '@app/api/database/CassandraMetaRegistry';
 import type {CassandraQueryExecutorForTesting} from '@app/api/database/CassandraQueryExecution';
 import type {CassandraParams, KvQueryCondition, KvQueryMeta, PreparedQuery} from '@app/api/database/CassandraTypes';
-import {isConditionalQuery} from '@app/api/database/CassandraTypes';
+import {getStatementMeta, isConditionalQuery} from '@app/api/database/CassandraTypes';
+import {lwtRows, writeKeys} from '@app/api/database/capture/CaptureKeys';
 import {matchesWhere, normalizeCql, rowComparator, valuesEqual} from '@app/api/database/PostgresKvQueryExecutor';
 
 type Row = Record<string, unknown>;
@@ -55,9 +56,21 @@ function projectRow(row: Row, columns: ReadonlyArray<string> | undefined): Row {
 	if (!columns) return cloneRow(row);
 	const projected: Row = {};
 	for (const column of columns) {
-		projected[column] = cloneValue(row[column]);
+		projected[column] = cloneValue(row[column] ?? null);
 	}
 	return projected;
+}
+
+function assertCaptureCanKey(query: PreparedQuery, meta: KvQueryMeta | undefined): void {
+	const {type} = getStatementMeta(query.cql);
+	if (type === 'SELECT') return;
+	const params = meta?.nowColumn ? {...query.params, [meta.nowColumn]: true} : query.params;
+	const keyed = isConditionalQuery({cql: query.cql, params, kvMeta: meta})
+		? lwtRows(meta, params)
+		: writeKeys(meta, type, params);
+	if (keyed === undefined) {
+		throw new Error(`Cassandra write capture cannot key this write: ${query.cql}`);
+	}
 }
 
 function parseRawMeta(cql: string): KvQueryMeta<Row> | null {
@@ -95,9 +108,14 @@ function parseRawMeta(cql: string): KvQueryMeta<Row> | null {
 
 export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorForTesting {
 	private readonly tables = new Map<string, Map<string, Row>>();
+	readonly executed: Array<KvQueryMeta> = [];
+	countStatements(statement: string): number {
+		return this.executed.filter((meta) => `${meta.action}:${meta.table.name}` === statement).length;
+	}
 
 	reset(): void {
 		this.tables.clear();
+		this.executed.length = 0;
 	}
 
 	private table(meta: KvQueryMeta): Map<string, Row> {
@@ -119,6 +137,9 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 
 	async executeQuery<T = Row>(query: PreparedQuery): Promise<Array<T>> {
 		const meta = this.meta(query);
+		const recordedMeta = query.kvMeta ?? getKvMeta(query.cql);
+		if (recordedMeta) this.executed.push(recordedMeta);
+		assertCaptureCanKey(query, recordedMeta);
 		switch (meta.action) {
 			case 'select':
 				return this.select(meta, query.params) as Array<T>;
@@ -148,6 +169,17 @@ export class InMemoryCassandraQueryExecutor implements CassandraQueryExecutorFor
 				return [];
 		}
 		return [];
+	}
+
+	async executePagedQuery<T = Row>(
+		query: PreparedQuery,
+		options: {pageSize: number; pageState?: string | null},
+	): Promise<{rows: Array<T>; pageState: string | null}> {
+		const rows = await this.executeQuery<T>(query);
+		const offset = options.pageState ? Number.parseInt(options.pageState, 10) : 0;
+		const page = rows.slice(offset, offset + options.pageSize);
+		const nextOffset = offset + page.length;
+		return {rows: page, pageState: nextOffset < rows.length ? String(nextOffset) : null};
 	}
 
 	async executeBatch(

@@ -44,10 +44,6 @@ export class VoiceTopology {
 		return this.defaultRegionId;
 	}
 
-	getRegion(regionId: string): VoiceRegionRecord | null {
-		return this.regions.get(regionId) ?? null;
-	}
-
 	getAllRegions(): Array<VoiceRegionRecord> {
 		return Array.from(this.regions.values());
 	}
@@ -60,6 +56,7 @@ export class VoiceTopology {
 			latitude: region.latitude,
 			longitude: region.longitude,
 			isDefault: region.isDefault,
+			hidden: region.hidden,
 			vipOnly: region.restrictions.vipOnly,
 			requiredGuildFeatures: Array.from(region.restrictions.requiredGuildFeatures),
 		}));
@@ -95,6 +92,7 @@ export class VoiceTopology {
 				latitude: region.latitude,
 				longitude: region.longitude,
 				isDefault: region.isDefault,
+				hidden: region.hidden,
 				restrictions: {
 					vipOnly: region.restrictions.vipOnly,
 					requiredGuildFeatures: new Set(region.restrictions.requiredGuildFeatures),

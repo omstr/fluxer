@@ -5,10 +5,11 @@ import {segmentsEqual} from '@app/features/messaging/state/MessagingDrafts';
 import type {MentionSegment, TextareaSegmentManager} from '@app/features/messaging/utils/TextareaSegmentManager';
 import {onBeforeAppStorageScopeChange} from '@app/features/platform/state/PersistentStorage';
 import {flushPendingPersistWrites} from '@app/features/platform/utils/MobXPersistence';
-import {TypingUtils} from '@app/features/typing/utils/TypingUtils';
+import RollingTypingSender from '@app/features/typing/rolling/RollingTypingSender';
 import {useEffect, useRef} from 'react';
 
 interface UseTextareaDraftAndTypingOptions {
+	bootFrameDraftRef?: React.RefObject<boolean>;
 	draftOwner: DraftCommands.DraftOwner;
 	channelId: string;
 	value: string;
@@ -27,6 +28,7 @@ function cloneSegments(segments: ReadonlyArray<MentionSegment> | null | undefine
 }
 
 export const useTextareaDraftAndTyping = ({
+	bootFrameDraftRef,
 	draftOwner,
 	channelId,
 	value,
@@ -60,7 +62,7 @@ export const useTextareaDraftAndTyping = ({
 		if (enabled) {
 			return;
 		}
-		TypingUtils.clear(channelId);
+		RollingTypingSender.stopTyping(channelId);
 		pendingDraftRef.current = null;
 		if (currentDraftRef.current) {
 			DraftCommands.deleteDraft(draftOwner, channelId);
@@ -80,7 +82,7 @@ export const useTextareaDraftAndTyping = ({
 		};
 	}, [draftOwner, channelId, enabled, setValue, previousValueRef]);
 	useEffect(() => {
-		if (isEditingMessageInComposer) {
+		if (isEditingMessageInComposer || bootFrameDraftRef?.current) {
 			return;
 		}
 		if (!draft || previousValueRef.current === undefined || !DraftCommands.ownsActiveDrafts(draftOwner)) {
@@ -165,7 +167,7 @@ export const useTextareaDraftAndTyping = ({
 		if (isRestoringDraftRef.current) {
 			return;
 		}
-		TypingUtils.handleComposerChange({
+		RollingTypingSender.handleComposerChange({
 			channelId,
 			value,
 			previousValue: typingPreviousValue?.channelId === channelId ? typingPreviousValue.value : null,

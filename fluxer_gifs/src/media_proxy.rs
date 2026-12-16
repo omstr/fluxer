@@ -1,64 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use fluxer_svc::config::optional_env;
+use fluxer_common::config::EnvMap;
 use url::Url;
 
 #[derive(Clone)]
 pub struct MediaProxyUrlBuilder {
     endpoint: String,
-    endpoint_host: Option<String>,
     secret_key: String,
 }
 
 impl MediaProxyUrlBuilder {
-    #[cfg(test)]
-    pub(crate) fn for_test(endpoint: &str, secret_key: &str) -> Self {
-        let endpoint = endpoint.trim_end_matches('/').to_owned();
-        let endpoint_host = Url::parse(&endpoint)
-            .ok()
-            .and_then(|parsed| parsed.host_str().map(ToOwned::to_owned));
-
-        Self {
-            endpoint,
-            endpoint_host,
-            secret_key: secret_key.to_owned(),
-        }
-    }
-
-    pub fn from_env() -> anyhow::Result<Self> {
-        let Some(endpoint) = optional_env("FLUXER_MEDIA_PROXY_PUBLIC_ENDPOINT")
-            .or_else(|| optional_env("FLUXER_MEDIA_ENDPOINT"))
+    pub fn from_env(env: &EnvMap) -> anyhow::Result<Self> {
+        let Some(endpoint) = env
+            .value("FLUXER_MEDIA_PROXY_PUBLIC_ENDPOINT")
+            .or_else(|| env.value("FLUXER_MEDIA_ENDPOINT"))
         else {
             anyhow::bail!(
                 "gifs shard requires FLUXER_MEDIA_PROXY_PUBLIC_ENDPOINT or FLUXER_MEDIA_ENDPOINT"
             );
         };
 
-        let Some(secret_key) = optional_env("FLUXER_MEDIA_PROXY_SECRET_KEY") else {
+        let Some(secret_key) = env.value("FLUXER_MEDIA_PROXY_SECRET_KEY") else {
             anyhow::bail!("gifs shard requires FLUXER_MEDIA_PROXY_SECRET_KEY");
         };
 
-        let endpoint = fluxer_common::config::normalize_public_endpoint_from_env(
-            endpoint.trim_end_matches('/'),
-        );
-        let endpoint_host = Url::parse(&endpoint)
-            .ok()
-            .and_then(|parsed| parsed.host_str().map(ToOwned::to_owned));
+        let endpoint = env.normalize_public_endpoint(endpoint.trim_end_matches('/'))?;
+        Ok(Self::new(&endpoint, &secret_key))
+    }
 
-        Ok(Self {
-            endpoint,
-            endpoint_host,
-            secret_key,
-        })
+    pub fn new(endpoint: &str, secret_key: &str) -> Self {
+        Self {
+            endpoint: endpoint.trim_end_matches('/').to_owned(),
+            secret_key: secret_key.to_owned(),
+        }
     }
 
     pub fn external_proxy_url(&self, input_url: &str) -> Option<String> {
         let parsed = Url::parse(input_url).ok()?;
-        if self
-            .endpoint_host
-            .as_deref()
-            .is_some_and(|host| parsed.host_str() == Some(host))
-        {
+        if fluxer_common::external_media_path::is_own_media_url(&self.endpoint, &parsed) {
             return Some(input_url.to_owned());
         }
 
@@ -78,7 +57,6 @@ mod tests {
     fn external_proxy_url_builds_v2_signed_url() {
         let builder = MediaProxyUrlBuilder {
             endpoint: "https://media.example.test".to_owned(),
-            endpoint_host: Some("media.example.test".to_owned()),
             secret_key: "secret".to_owned(),
         };
 

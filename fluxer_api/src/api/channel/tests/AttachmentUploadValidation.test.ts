@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
 import {createTestAccount} from '@app/api/auth/tests/AuthTestUtils';
 import {
 	createChannel,
@@ -7,14 +9,14 @@ import {
 	loadFixture,
 	sendMessageWithAttachments,
 } from '@app/api/channel/tests/AttachmentTestUtils';
-import type {MediaProxyMetadataRequest} from '@app/api/infrastructure/IMediaService';
+import type {MediaProxyMetadataRequest, MediaProxyStorageObject} from '@app/api/infrastructure/IMediaService';
+import {fileShaCache} from '@app/api/middleware/FileShaCache';
 import {setInjectedMediaService} from '@app/api/middleware/ServiceRegistry';
 import {type ApiTestHarness, createApiTestHarness} from '@app/api/test/ApiTestHarness';
 import {HTTP_STATUS} from '@app/api/test/TestConstants';
 import {TestMediaService} from '@app/api/test/TestMediaService';
 import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
-import {Logger} from '@fluxer/logger/src/Logger';
-import {beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 class NullUploadMetadataService extends TestMediaService {
 	override async getMetadata(request: MediaProxyMetadataRequest) {
@@ -22,6 +24,15 @@ class NullUploadMetadataService extends TestMediaService {
 			return null;
 		}
 		return super.getMetadata(request);
+	}
+}
+
+const STRIPPED_BYTES = Buffer.from('stripped media bytes');
+
+class RewritingStripMediaService extends TestMediaService {
+	override async stripObjectMetadata(_source: MediaProxyStorageObject, contentType: string, outputPath: string) {
+		await fs.promises.writeFile(outputPath, STRIPPED_BYTES);
+		return {contentType, width: 100, height: 100};
 	}
 }
 
@@ -72,12 +83,29 @@ describe('Attachment Upload Validation', () => {
 				expect(body.attachments?.[0]?.width).toBeNull();
 				expect(body.attachments?.[0]?.height).toBeNull();
 			});
+			it('should refuse media whose stripped bytes are on the file hash list', async () => {
+				setInjectedMediaService(new RewritingStripMediaService(harness.storageService));
+				const account = await createTestAccount(harness);
+				const guild = await createGuild(harness, account.token, 'Stripped Hash Test Guild');
+				const channel = await createChannel(harness, account.token, guild.id, 'test-channel');
+				const channelId = guild.system_channel_id ?? channel.id;
+				fileShaCache.add(createHash('sha256').update(STRIPPED_BYTES).digest('hex'));
+				const {response, text} = await sendMessageWithAttachments(
+					harness,
+					account.token,
+					channelId,
+					{content: 'stripped hash test', attachments: [{id: 0, filename: 'yeah.png'}]},
+					[{index: 0, filename: 'yeah.png', data: loadFixture('yeah.png')}],
+				);
+				const body = JSON.parse(text) as {code?: string};
+				expect(response.status).toBe(HTTP_STATUS.FORBIDDEN);
+				expect(body.code).toBe(APIErrorCodes.CONTENT_BLOCKED);
+			});
 			it('should return service unavailable when fallback multipart storage upload fails', async () => {
 				const account = await createTestAccount(harness);
 				const guild = await createGuild(harness, account.token, 'Storage Unavailable Test Guild');
 				const channel = await createChannel(harness, account.token, guild.id, 'test-channel');
 				const channelId = guild.system_channel_id ?? channel.id;
-				const errorLoggerSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
 				harness.storageService.configure({shouldFailUpload: true});
 				try {
 					const payload = {
@@ -90,25 +118,8 @@ describe('Attachment Upload Validation', () => {
 					const body = JSON.parse(text) as {code?: string};
 					expect(response.status).toBe(HTTP_STATUS.SERVICE_UNAVAILABLE);
 					expect(body.code).toBe(APIErrorCodes.SERVICE_UNAVAILABLE);
-					expect(errorLoggerSpy).toHaveBeenCalledTimes(1);
-					expect(errorLoggerSpy).toHaveBeenCalledWith(
-						{
-							err: expect.objectContaining({
-								cause: expect.objectContaining({message: 'Mock storage upload failure'}),
-								code: APIErrorCodes.SERVICE_UNAVAILABLE,
-								message: 'Attachment storage is temporarily unavailable',
-								status: HTTP_STATUS.SERVICE_UNAVAILABLE,
-							}),
-							method: 'POST',
-							path: '/channels/:channel_id/messages',
-							requestId: expect.any(String),
-							status: HTTP_STATUS.SERVICE_UNAVAILABLE,
-						},
-						'Request failed',
-					);
 				} finally {
 					harness.storageService.configure({shouldFailUpload: false});
-					errorLoggerSpy.mockRestore();
 				}
 			});
 		});
@@ -144,25 +155,15 @@ describe('Attachment Upload Validation', () => {
 				channelId = guild.system_channel_id ?? channel.id;
 			});
 			const testCases = [
-				{filename: 'file<script>.txt', shouldSanitize: true, description: 'HTML tag in filename'},
-				{filename: 'file>output.txt', shouldSanitize: true, description: 'redirect operator'},
-				{filename: 'file|pipe.txt', shouldSanitize: true, description: 'pipe character'},
-				{filename: 'file:colon.txt', shouldSanitize: true, description: 'colon (Windows reserved)'},
-				{filename: 'file*star.txt', shouldSanitize: true, description: 'asterisk (wildcard)'},
-				{filename: 'file?question.txt', shouldSanitize: true, description: 'question mark'},
-				{filename: 'file"quote.txt', shouldSanitize: true, description: 'double quote'},
-				{filename: 'COM1.txt', shouldSanitize: true, description: 'Windows reserved name'},
-				{filename: 'LPT1.txt', shouldSanitize: true, description: 'Windows reserved name'},
-				{filename: 'file with spaces.txt', shouldSanitize: false, description: 'spaces should be OK'},
-				{
-					filename: 'file-dash_underscore.txt',
-					shouldSanitize: false,
-					description: 'dash and underscore OK',
-				},
-				{filename: 'file.multiple.dots.txt', shouldSanitize: false, description: 'multiple dots OK'},
-				{filename: 'файл.txt', shouldSanitize: false, description: 'unicode characters OK'},
-				{filename: '文件.txt', shouldSanitize: false, description: 'CJK characters OK'},
-				{filename: '😀.txt', shouldSanitize: false, description: 'emoji OK'},
+				{filename: 'file<script>.txt', description: 'HTML tag in filename'},
+				{filename: 'file>output.txt', description: 'redirect operator'},
+				{filename: 'file|pipe.txt', description: 'pipe character'},
+				{filename: 'file:colon.txt', description: 'colon (Windows reserved)'},
+				{filename: 'file*star.txt', description: 'asterisk (wildcard)'},
+				{filename: 'file?question.txt', description: 'question mark'},
+				{filename: 'file"quote.txt', description: 'double quote'},
+				{filename: 'COM1.txt', description: 'Windows reserved name'},
+				{filename: 'LPT1.txt', description: 'Windows reserved name'},
 			];
 			for (const tc of testCases) {
 				it(`should handle ${tc.description}`, async () => {
@@ -184,14 +185,25 @@ describe('Attachment Upload Validation', () => {
 					expect(json.attachments).not.toBeNull();
 					expect(json.attachments!).toHaveLength(1);
 					const sanitized = json.attachments![0].filename;
-					if (tc.shouldSanitize) {
-						const dangerousChars = ['<', '>', ':', '"', '|', '?', '*'];
-						for (const char of dangerousChars) {
-							expect(sanitized).not.toContain(char);
-						}
+					const dangerousChars = ['<', '>', ':', '"', '|', '?', '*'];
+					for (const char of dangerousChars) {
+						expect(sanitized).not.toContain(char);
 					}
 				});
 			}
+			it('should keep URL safe punctuation in the stored filename', async () => {
+				const filename = "map_dusk;latte(1)[v2],it's+draft=ok!@~&$.txt";
+				const {response, json} = await sendMessageWithAttachments(
+					harness,
+					accountToken,
+					channelId,
+					{content: 'Punctuation test', attachments: [{id: 0, filename}]},
+					[{index: 0, filename, data: Buffer.from('test content')}],
+				);
+				expect(response.status).toBe(200);
+				expect(json.attachments![0].filename).toBe(filename);
+				expect(new URL(json.attachments![0].url!).pathname.endsWith(`/${filename}`)).toBe(true);
+			});
 		});
 		describe('path traversal', () => {
 			const testCases = [

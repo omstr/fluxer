@@ -75,7 +75,7 @@ describe('VoiceService peer-to-peer grant', () => {
 		const grant = await voiceService.getVoiceToken({...params, p2p: true, p2pInitiator: true});
 		expect(grant).toEqual({
 			p2p: true,
-			connectionId: expect.stringMatching(/^[a-z]+-[a-z]+$/u),
+			connectionId: expect.stringMatching(/^[a-z]+-[a-z]+-[a-z0-9]{4}$/u),
 			iceServers: [],
 			maxParticipants: 2,
 		});
@@ -125,12 +125,6 @@ describe('VoiceService peer-to-peer grant', () => {
 		await expect(voiceService.getVoiceToken({...params, p2p: true, p2pParticipantCount: 3})).rejects.toThrow(
 			SFU_PATH_REACHED,
 		);
-	});
-
-	test('keeps the connection id the gateway supplies', async () => {
-		await setConfig({enabled: true});
-		const grant = await voiceService.getVoiceToken({...params, p2p: true, connectionId: 'brisk-forte'});
-		expect(grant).toEqual({p2p: true, connectionId: 'brisk-forte', iceServers: [], maxParticipants: 2});
 	});
 
 	test('grants a joiner outside the rollout while the experiment is enabled', async () => {

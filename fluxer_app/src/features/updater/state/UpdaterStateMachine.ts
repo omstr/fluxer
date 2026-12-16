@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type {UpdaterDownloadOption} from '@app/types/electron.d';
 import {assign, initialTransition, type SnapshotFrom, setup, transition} from 'xstate';
 
 interface NativeUpdateInfo {
@@ -31,7 +30,7 @@ interface UpdaterMachineContext {
 	manualNativeDownloadInFlight: boolean;
 	nativeUnsupported: NativeUnsupportedUpdate | null;
 	nativeManualDownloadUrl: string | null;
-	nativeManualDownloadOptions: ReadonlyArray<UpdaterDownloadOption>;
+	nativeManualDownloadSha256: string | null;
 }
 
 export type UpdaterMachineEvent =
@@ -43,7 +42,7 @@ export type UpdaterMachineEvent =
 			type: 'native.available';
 			version: string | null;
 			downloadUrl: string | null;
-			downloadOptions: ReadonlyArray<UpdaterDownloadOption>;
+			sha256: string | null;
 	  }
 	| {type: 'native.notAvailable'; now: number}
 	| {type: 'native.error'}
@@ -55,8 +54,6 @@ export type UpdaterMachineEvent =
 	  }
 	| {type: 'manualDownload.started'}
 	| {type: 'manualDownload.finished'};
-
-const EMPTY_DOWNLOAD_OPTIONS: ReadonlyArray<UpdaterDownloadOption> = Object.freeze([]);
 
 function createEmptyNativeUpdateInfo(): NativeUpdateInfo {
 	return {
@@ -81,7 +78,7 @@ function createInitialUpdaterContext(): UpdaterMachineContext {
 		manualNativeDownloadInFlight: false,
 		nativeUnsupported: null,
 		nativeManualDownloadUrl: null,
-		nativeManualDownloadOptions: EMPTY_DOWNLOAD_OPTIONS,
+		nativeManualDownloadSha256: null,
 	};
 }
 
@@ -97,7 +94,7 @@ function clearNativeUpdate(context: UpdaterMachineContext): UpdaterMachineContex
 			native: createEmptyNativeUpdateInfo(),
 		},
 		nativeManualDownloadUrl: null,
-		nativeManualDownloadOptions: EMPTY_DOWNLOAD_OPTIONS,
+		nativeManualDownloadSha256: null,
 	};
 }
 
@@ -141,7 +138,7 @@ const updaterStateMachine = setup({
 				isChecking: false,
 				nativeUnsupported: null,
 				nativeManualDownloadUrl: event.downloadUrl,
-				nativeManualDownloadOptions: [...event.downloadOptions],
+				nativeManualDownloadSha256: event.sha256,
 			};
 		}),
 		applyNativeNotAvailable: assign(({context, event}) => {
@@ -174,7 +171,6 @@ const updaterStateMachine = setup({
 	},
 	guards: {
 		isChecking: ({context}) => context.isChecking,
-		isNotChecking: ({context}) => !context.isChecking,
 		isNotCheckingAndHasUpdate: ({context}) => !context.isChecking && hasAnyUpdate(context),
 		isNotCheckingAndHasNoUpdate: ({context}) => !context.isChecking && !hasAnyUpdate(context),
 		hasUpdate: ({context}) => hasAnyUpdate(context),
@@ -232,7 +228,7 @@ export function transitionUpdaterMachineSnapshot(
 }
 
 export function hasManualNativeDownload(snapshot: UpdaterMachineSnapshot): boolean {
-	return Boolean(snapshot.context.nativeManualDownloadUrl) || snapshot.context.nativeManualDownloadOptions.length > 0;
+	return Boolean(snapshot.context.nativeManualDownloadUrl);
 }
 
 export function getUpdaterDisplayVersion(snapshot: UpdaterMachineSnapshot): string | null {

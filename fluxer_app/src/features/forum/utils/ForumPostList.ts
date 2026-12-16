@@ -15,11 +15,11 @@ export function isPinnedPost(post: Channel): boolean {
 	return (post.flags & ChannelFlags.PINNED) !== 0;
 }
 
-export function postSortKey(post: Channel, sortOrder: ForumSortOrderType): string {
+function postSortKey(post: Channel, sortOrder: ForumSortOrderType): string {
 	return sortOrder === ForumSortOrderTypes.CREATION_TIME ? post.id : lastActivityId(post);
 }
 
-export function matchesTagFilter(
+function matchesTagFilter(
 	appliedTags: ReadonlyArray<string>,
 	tagIds: ReadonlyArray<string>,
 	tagSetting: ForumTagSetting,
@@ -29,7 +29,7 @@ export function matchesTagFilter(
 	return tagIds.some((tagId) => appliedTags.includes(tagId));
 }
 
-export interface ForumPostListInput {
+interface ForumPostListInput {
 	known: ReadonlyArray<Channel>;
 	extra: ReadonlyArray<Channel>;
 	sortOrder: ForumSortOrderType;
@@ -37,7 +37,7 @@ export interface ForumPostListInput {
 	tagSetting: ForumTagSetting;
 }
 
-export interface ForumPostListResult {
+interface ForumPostListResult {
 	pinned: Channel | null;
 	active: Array<Channel>;
 	archived: Array<Channel>;

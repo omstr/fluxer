@@ -43,33 +43,41 @@ import React from 'react';
 
 const logger = new Logger('MarkdownRenderers');
 export const parse = parseMarkdownContent;
+const MAX_INTERACTIVE_EMOJI_COUNT = 100;
 
-const renderers = {
-	[NodeType.Sequence]: SequenceRenderer,
-	[NodeType.Text]: TextRenderer,
-	[NodeType.Strong]: StrongRenderer,
-	[NodeType.Emphasis]: EmphasisRenderer,
-	[NodeType.Underline]: UnderlineRenderer,
-	[NodeType.Strikethrough]: StrikethroughRenderer,
-	[NodeType.Spoiler]: SpoilerRenderer,
-	[NodeType.Timestamp]: TimestampRenderer,
-	[NodeType.Blockquote]: BlockquoteRenderer,
-	[NodeType.CodeBlock]: CodeBlockRenderer,
-	[NodeType.InlineCode]: InlineCodeRenderer,
-	[NodeType.Link]: LinkRenderer,
-	[NodeType.Mention]: MentionRenderer,
-	[NodeType.Emoji]: EmojiRenderer,
-	[NodeType.List]: ListRenderer,
-	[NodeType.Heading]: HeadingRenderer,
-	[NodeType.Subtext]: SubtextRenderer,
-	[NodeType.Table]: TableRenderer,
-	[NodeType.TableRow]: () => null,
-	[NodeType.TableCell]: () => null,
-	[NodeType.Alert]: AlertRenderer,
-} as Record<NodeType, React.ComponentType<RendererProps>>;
+type RendererMap = Record<NodeType, React.ComponentType<RendererProps>>;
+
+let renderers: RendererMap | null = null;
+
+function getRenderers(): RendererMap {
+	renderers ??= {
+		[NodeType.Sequence]: SequenceRenderer,
+		[NodeType.Text]: TextRenderer,
+		[NodeType.Strong]: StrongRenderer,
+		[NodeType.Emphasis]: EmphasisRenderer,
+		[NodeType.Underline]: UnderlineRenderer,
+		[NodeType.Strikethrough]: StrikethroughRenderer,
+		[NodeType.Spoiler]: SpoilerRenderer,
+		[NodeType.Timestamp]: TimestampRenderer,
+		[NodeType.Blockquote]: BlockquoteRenderer,
+		[NodeType.CodeBlock]: CodeBlockRenderer,
+		[NodeType.InlineCode]: InlineCodeRenderer,
+		[NodeType.Link]: LinkRenderer,
+		[NodeType.Mention]: MentionRenderer,
+		[NodeType.Emoji]: EmojiRenderer,
+		[NodeType.List]: ListRenderer,
+		[NodeType.Heading]: HeadingRenderer,
+		[NodeType.Subtext]: SubtextRenderer,
+		[NodeType.Table]: TableRenderer,
+		[NodeType.TableRow]: () => null,
+		[NodeType.TableCell]: () => null,
+		[NodeType.Alert]: AlertRenderer,
+	} as RendererMap;
+	return renderers;
+}
 
 function renderNode(node: Node, id: string, options: MarkdownRenderOptions): React.ReactNode {
-	const renderer = renderers[node.type];
+	const renderer = getRenderers()[node.type];
 	if (!renderer) {
 		logger.warn(`No renderer found for node type: ${node.type}`);
 		return null;
@@ -87,10 +95,42 @@ function renderNode(node: Node, id: string, options: MarkdownRenderOptions): Rea
 	});
 }
 
+function childNodesOf(node: Node): ReadonlyArray<Node> {
+	switch (node.type) {
+		case NodeType.List:
+			return node.items.flatMap((item) => item.children);
+		case NodeType.Table:
+			return [node.header, ...node.rows].flatMap((row) => row.cells.flatMap((cell) => cell.children));
+		case NodeType.Link:
+			return node.text ? [node.text] : [];
+		default:
+			return 'children' in node ? node.children : [];
+	}
+}
+
+function exceedsEmojiCount(nodes: ReadonlyArray<Node>, limit: number): boolean {
+	let count = 0;
+	const stack: Array<Node> = [...nodes];
+	while (stack.length > 0) {
+		const node = stack.pop()!;
+		if (node.type === NodeType.Emoji) {
+			count++;
+			if (count > limit) return true;
+			continue;
+		}
+		for (const child of childNodesOf(node)) {
+			stack.push(child);
+		}
+	}
+	return false;
+}
+
 export function render(nodes: Array<Node>, options: MarkdownParseOptions): React.ReactNode {
 	const shouldJumboEmojis = options.context === MarkdownContext.STANDARD_WITH_JUMBO && shouldRenderAsJumboEmojis(nodes);
 	const renderOptions: MarkdownRenderOptions = {
 		...options,
+		disableEmojiInteractions:
+			options.disableEmojiInteractions === true || exceedsEmojiCount(nodes, MAX_INTERACTIVE_EMOJI_COUNT),
 		shouldJumboEmojis,
 		i18n,
 	};

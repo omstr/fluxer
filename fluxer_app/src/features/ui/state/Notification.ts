@@ -17,8 +17,10 @@ import {Message} from '@app/features/messaging/models/MessagingMessage';
 import * as MessageUtils from '@app/features/messaging/utils/MessageUtils';
 import Navigation from '@app/features/navigation/state/Navigation';
 import SelectedChannel from '@app/features/navigation/state/SelectedChannel';
+import {startAccountEngineNotifications} from '@app/features/notification/utils/AccountEngineNotifications';
 import {buildMessageNotificationBody} from '@app/features/notification/utils/MessageNotificationPreview';
 import {getNotificationIconURL} from '@app/features/notification/utils/NotificationIconURL';
+import {clearChannelNotifications, trackNotification} from '@app/features/notification/utils/NotificationTracker';
 import * as NotificationUtils from '@app/features/notification/utils/NotificationUtils';
 import * as PushSubscriptionService from '@app/features/platform/push/PushSubscriptionService';
 import {IS_DEV} from '@app/features/platform/types/Env';
@@ -40,7 +42,7 @@ import UserGuildSettings from '@app/features/user/state/UserGuildSettings';
 import Users from '@app/features/user/state/Users';
 import * as NicknameUtils from '@app/features/user/utils/NicknameUtils';
 import {FAVORITES_GUILD_ID as ME} from '@fluxer/constants/src/AppConstants';
-import {ChannelTypes, MessageFlags, MessageTypes} from '@fluxer/constants/src/ChannelConstants';
+import {ChannelTypes, MessageFlags} from '@fluxer/constants/src/ChannelConstants';
 import {MessageNotifications} from '@fluxer/constants/src/NotificationConstants';
 import {StatusTypes} from '@fluxer/constants/src/StatusConstants';
 import {RelationshipTypes} from '@fluxer/constants/src/UserConstants';
@@ -71,49 +73,11 @@ export enum TTSNotificationMode {
 	NEVER = 2,
 }
 
-const MAX_PER_CHANNEL = 5;
 const CACHE_SIZE = 500;
 
-interface TrackedNotification {
-	browserNotification: Notification | null;
-	nativeId: string | null;
+function clearCurrentAccountChannelNotifications(channelId: string): void {
+	clearChannelNotifications(Accounts.currentAccountKey, channelId);
 }
-
-const notificationTracker = new (class {
-	private channels: Record<string, Array<TrackedNotification>> = {};
-
-	track(channelId: string, notification: TrackedNotification): void {
-		let notifications = this.channels[channelId];
-		if (notifications == null) {
-			notifications = [];
-			this.channels[channelId] = notifications;
-		}
-		notifications.push(notification);
-		while (notifications.length > MAX_PER_CHANNEL) {
-			const old = notifications.shift();
-			if (old) {
-				old.browserNotification?.close();
-				if (old.nativeId) {
-					NotificationUtils.closeNativeNotification(old.nativeId);
-				}
-			}
-		}
-	}
-
-	clearChannel(channelId: string): void {
-		const notifications = this.channels[channelId];
-		if (notifications == null) return;
-		delete this.channels[channelId];
-		const browserNotifications = notifications
-			.map((n) => n.browserNotification)
-			.filter((n): n is Notification => n != null);
-		browserNotifications.forEach((notification) => notification.close());
-		const nativeIds = notifications.map((n) => n.nativeId).filter((id): id is string => id != null);
-		if (nativeIds.length > 0) {
-			NotificationUtils.closeNativeNotifications(nativeIds);
-		}
-	}
-})();
 
 type NotificationData = Readonly<{
 	message: WireMessage;
@@ -157,6 +121,7 @@ class NotificationState {
 		});
 		queueMicrotask(() => {
 			NotificationUtils.ensureDesktopNotificationClickHandler();
+			startAccountEngineNotifications();
 		});
 		queueMicrotask(() => {
 			this.accountReactionDisposer = reaction(
@@ -252,7 +217,7 @@ class NotificationState {
 		return Navigation.channelId ?? SelectedChannel.currentChannelId;
 	}
 
-	private isViewingChannel(channelId: string): boolean {
+	isViewingChannel(channelId: string): boolean {
 		return this.getVisibleChannelId() === channelId || Navigation.threadId === channelId;
 	}
 
@@ -260,6 +225,7 @@ class NotificationState {
 		if (StreamerMode.shouldDisableNotifications) return null;
 		const channel = Channels.getChannel(message.channel_id);
 		if (!channel) return null;
+		if (channel.isPrivate() && RuntimeConfig.directMessagesDisabled) return null;
 		if (message.author.id === Authentication.currentUserId) return null;
 		if (Relationships.isBlocked(message.author.id)) return null;
 		if (LocalPresence.getStatus() === StatusTypes.DND) return null;
@@ -320,30 +286,17 @@ class NotificationState {
 		switch (channel.type) {
 			case ChannelTypes.GUILD_TEXT:
 			case ChannelTypes.GUILD_ANNOUNCEMENT:
-			case ChannelTypes.GUILD_VOICE:
-				if (message.type === MessageTypes.DEFAULT) {
-					if (useMacOSNotificationPresentation) {
-						const guild = channel.guildId ? Guilds.getGuild(channel.guildId) : null;
-						const channelPrefix = channel.type === ChannelTypes.GUILD_VOICE ? '' : '#';
-						subtitle = guild ? `${guild.name} ${channelPrefix}${channel.name}` : `${channelPrefix}${channel.name}`;
-					} else {
-						const channelPrefix = channel.type === ChannelTypes.GUILD_VOICE ? '' : '#';
-						title = `${title} (${channelPrefix}${channel.name})`;
-					}
+			case ChannelTypes.GUILD_VOICE: {
+				const guild = channel.guildId ? Guilds.getGuild(channel.guildId) : null;
+				const channelLabel = `${channel.type === ChannelTypes.GUILD_VOICE ? '' : '#'}${channel.name}`;
+				const context = guild ? `${channelLabel}, ${guild.name}` : channelLabel;
+				if (useMacOSNotificationPresentation) {
+					subtitle = context;
 				} else {
-					const guild = channel.guildId ? Guilds.getGuild(channel.guildId) : null;
-					if (guild) {
-						if (useMacOSNotificationPresentation) {
-							title = guild.name;
-							const channelPrefix = channel.type === ChannelTypes.GUILD_VOICE ? '' : '#';
-							subtitle = `${channelPrefix}${channel.name}`;
-						} else {
-							const channelPrefix = channel.type === ChannelTypes.GUILD_VOICE ? '' : '#';
-							title = `${guild.name} (${channelPrefix}${channel.name})`;
-						}
-					}
+					title = `${title} (${context})`;
 				}
 				break;
+			}
 			case ChannelTypes.ANNOUNCEMENT_THREAD:
 			case ChannelTypes.PUBLIC_THREAD:
 			case ChannelTypes.PRIVATE_THREAD: {
@@ -376,6 +329,7 @@ class NotificationState {
 			channel.guildId && channel.guildId !== ME
 				? Routes.channelMessage(channel.guildId, channel.id, message.id)
 				: Routes.dmChannelMessage(channel.id, message.id);
+		const accountKey = Accounts.currentAccountKey;
 		try {
 			const result = await NotificationUtils.showNotification({
 				id: message.id,
@@ -385,9 +339,9 @@ class NotificationState {
 				icon: getNotificationIconURL(user, channel.guildId),
 				url: notificationUrl,
 				playSound: false,
-				accountKey: Accounts.currentAccountKey,
+				accountKey,
 			});
-			notificationTracker.track(channel.id, {
+			trackNotification(accountKey, channel.id, {
 				browserNotification: result.browserNotification,
 				nativeId: result.nativeNotificationId,
 			});
@@ -478,23 +432,23 @@ class NotificationState {
 		if (focused) {
 			const channelId = SelectedChannel.currentChannelId;
 			if (channelId) {
-				notificationTracker.clearChannel(channelId);
+				clearCurrentAccountChannelNotifications(channelId);
 			}
 		}
 	}
 
 	handleChannelSelect({channelId}: {channelId?: string | null}): void {
 		if (channelId) {
-			notificationTracker.clearChannel(channelId);
+			clearCurrentAccountChannelNotifications(channelId);
 		}
 	}
 
 	handleMessageAck({channelId}: {channelId: string}): void {
-		notificationTracker.clearChannel(channelId);
+		clearCurrentAccountChannelNotifications(channelId);
 	}
 
 	handleMessageDelete({channelId}: {channelId: string}): void {
-		notificationTracker.clearChannel(channelId);
+		clearCurrentAccountChannelNotifications(channelId);
 	}
 
 	handleRelationshipNotification(
@@ -503,7 +457,7 @@ class NotificationState {
 			event?: 'add' | 'update';
 		},
 	): void {
-		if (RuntimeConfig.directMessagesDisabled) {
+		if (RuntimeConfig.friendsDisabled) {
 			return;
 		}
 		if (StreamerMode.shouldDisableNotifications) {

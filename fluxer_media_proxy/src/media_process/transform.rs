@@ -16,6 +16,7 @@ use super::loaded_image::{
     static_output_pixels, validate_dimensions_u32, validate_jxl_decode_pixels,
     validate_static_output_pixels, validate_vips_image,
 };
+use super::native_cost::{accumulated_decode_pixels, fit_static_output_to_budget};
 use super::native_runtime::{clear_vips_error, ensure_vips_init, last_vips_error};
 use super::transform_plan::{
     AutoQualitySource, output_is_sdr, resolve_auto_quality, should_transform_animated_webp_direct,
@@ -39,7 +40,13 @@ use std::ptr;
 pub(super) fn source_supports_pages(mime: &str) -> bool {
     matches!(
         mime,
-        "image/webp" | "image/gif" | "image/apng" | "image/heic" | "image/heif" | "image/avif"
+        "image/webp"
+            | "image/gif"
+            | "image/apng"
+            | "image/heic"
+            | "image/heif"
+            | "image/avif"
+            | "image/jxl"
     )
 }
 
@@ -72,7 +79,7 @@ fn is_heif_source(mime: &str) -> bool {
     matches!(mime, "image/avif" | "image/heic" | "image/heif")
 }
 
-fn heif_source_may_be_a_sequence(sniffed: mime::SniffInfo) -> bool {
+pub(super) fn heif_source_may_be_a_sequence(sniffed: mime::SniffInfo) -> bool {
     match sniffed.mime {
         "image/avif" => sniffed.animated,
         "image/heic" | "image/heif" => true,
@@ -80,17 +87,19 @@ fn heif_source_may_be_a_sequence(sniffed: mime::SniffInfo) -> bool {
     }
 }
 
-fn ensure_decode_cost_admissible(
+fn admitted_transform_options(
     input: &[u8],
     sniffed_mime: &str,
     options: &ImageOptions,
     media_limits: &MediaLimits,
-) -> Result<(), MediaError> {
+) -> Result<ImageOptions, MediaError> {
     let animated = options.is_animated();
     if animated && sniffed_mime != "image/jxl" {
-        return Ok(());
+        return Ok(*options);
     }
     let dims = probe_image_dims(media_limits, input)?;
+    let options =
+        &fit_static_output_to_budget(input.len(), sniffed_mime, options, dims, media_limits);
     let source_pixels = dims.width as usize * dims.height as usize;
     if source_pixels >= constants::LARGE_SOURCE_LOG_PIXELS {
         tracing::info!(
@@ -125,7 +134,7 @@ fn ensure_decode_cost_admissible(
             "native transform refused by decode cost limits"
         );
     }
-    admitted
+    admitted.map(|()| *options)
 }
 
 fn ensure_animated_output_admissible(
@@ -175,7 +184,7 @@ pub fn transform_image(
     ensure_vips_init()?;
     let sniffed = mime::sniff(input);
     let animated = options.is_animated();
-    ensure_decode_cost_admissible(input, sniffed.mime, options, media_limits)?;
+    let options = &admitted_transform_options(input, sniffed.mime, options, media_limits)?;
     let format = effective_transform_format(sniffed.mime, options.format, animated);
     let animated_avif = sniffed.mime == "image/avif" && sniffed.animated;
     let full_canvas_animation = animated
@@ -240,10 +249,21 @@ pub fn transform_image(
         }
     }
     let heif_source = is_heif_source(sniffed.mime);
+    let accumulated_pixels = accumulated_decode_pixels(sniffed, media_limits);
     let decoded_animation = if sniffed.mime == "image/apng" {
-        try_decode_apng(input, animated, media_limits)?
-    } else if animated && heif_source_may_be_a_sequence(sniffed) {
-        decode_heif_sequence(input, media_limits)?
+        let max_total_pixels = match accumulated_pixels {
+            Some(pixels) if animated => pixels,
+            _ => media_limits.animated_total_pixels(),
+        };
+        try_decode_apng(
+            input,
+            animated,
+            max_total_pixels,
+            media_limits,
+            options.deadline_ms,
+        )?
+    } else if animated && let Some(max_total_pixels) = accumulated_pixels {
+        decode_heif_sequence(input, max_total_pixels, media_limits, options.deadline_ms)?
     } else {
         None
     };
@@ -271,12 +291,13 @@ pub fn transform_image(
         && decoded_animation.is_none()
         && (animated || requires_heif_sdr_decode);
     if use_heif_primary_still_path
-        && let Some(decoded) = try_decode_heif_primary_still(input, media_limits, metrics)?
+        && let Some(decoded) =
+            try_decode_heif_primary_still(input, media_limits, metrics, options.deadline_ms)?
     {
         let mut image = decoded.image;
         validate_vips_image(media_limits, &image)?;
         if decoded.hdr_tone_mapped {
-            metrics.record_hdr_tone_map();
+            metrics.hdr_tone_map_count.inc();
         }
         image = resize_loaded_image(media_limits, image, options)?;
         let page_height = if animated { page_height(&image)? } else { None };

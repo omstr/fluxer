@@ -14,21 +14,8 @@ import type {WorkerTaskName} from '@app/api/worker/WorkerLaneConfig';
 import {ValidationErrorCodes} from '@fluxer/constants/src/ValidationErrorCodes';
 import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidationError';
 import type {GlobalSearchMessagesRequest} from '@fluxer/schema/src/domains/message/MessageRequestSchemas';
-import type {MessageResponse, MessageSearchResponse} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
+import type {MessageSearchResponse} from '@fluxer/schema/src/domains/message/MessageResponseSchemas';
 import type {IWorkerService} from '@pkgs/worker/src/contracts/IWorkerService';
-
-function omitReferencedMessages(result: MessageSearchResponse): MessageSearchResponse {
-	if (!('messages' in result)) {
-		return result;
-	}
-	return {
-		...result,
-		messages: result.messages.map((message) => {
-			const {referenced_message: _referencedMessage, ...rest} = message as MessageResponse;
-			return rest;
-		}),
-	};
-}
 
 export class SearchService {
 	private readonly globalSearch: GlobalSearchService;
@@ -57,10 +44,11 @@ export class SearchService {
 	async searchMessages(params: {
 		userId: UserID;
 		viewer: ThreadViewer;
+		iosApp: boolean;
 		requestCache: RequestCache;
 		data: GlobalSearchMessagesRequest;
 	}): Promise<MessageSearchResponse> {
-		const {userId, viewer, requestCache, data} = params;
+		const {userId, viewer, iosApp, requestCache, data} = params;
 		const {channel_id, channel_ids, context_channel_id, context_guild_id, ...rawSearchParams} = data;
 		const searchParams = normalizeQuotedPhrases(rawSearchParams);
 		const contextChannelId = context_channel_id ? createChannelID(context_channel_id) : null;
@@ -74,6 +62,7 @@ export class SearchService {
 					userId,
 					viewer,
 					channelIds,
+					iosApp,
 					searchParams,
 					requestCache,
 				});
@@ -95,6 +84,7 @@ export class SearchService {
 					userId,
 					viewer,
 					dmScope: 'all_dms',
+					iosApp,
 					searchParams,
 					requestCache,
 					includeChannelId: contextChannelId,
@@ -106,6 +96,7 @@ export class SearchService {
 					userId,
 					viewer,
 					dmScope: 'open_dms',
+					iosApp,
 					searchParams,
 					requestCache,
 					includeChannelId: contextChannelId,
@@ -119,6 +110,7 @@ export class SearchService {
 						viewer,
 						guildId: contextGuildId,
 						channelIds,
+						iosApp,
 						searchParams,
 						requestCache,
 					});
@@ -135,6 +127,6 @@ export class SearchService {
 				}
 				break;
 		}
-		return omitReferencedMessages(result);
+		return result;
 	}
 }

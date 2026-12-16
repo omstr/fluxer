@@ -15,6 +15,7 @@ import type {
 	SettingsSectionConfig,
 	UserSettingsTabType,
 } from '@app/features/user/components/settings_utils/section_registry/SectionRegistryTypes';
+import {themesSections} from '@app/features/user/components/settings_utils/section_registry/ThemesSections';
 import {voiceVideoSections} from '@app/features/user/components/settings_utils/section_registry/VoiceVideoSections';
 import type {I18n} from '@lingui/core';
 
@@ -27,6 +28,7 @@ export type {
 const SECTION_REGISTRY = [
 	...generalSettingsSections,
 	...appearanceSections,
+	...themesSections,
 	...accessibilitySections,
 	...chatSettingsSections,
 	...voiceVideoSections,
@@ -45,13 +47,6 @@ function isSectionVisible(section: SectionDefinition): boolean {
 
 function sectionMatchesTab(section: SectionDefinition, tabType: UserSettingsTabType): boolean {
 	return section.tabType === tabType;
-}
-
-function sectionMatchesAllowedTabs(
-	section: SectionDefinition,
-	allowedTabTypes: Set<UserSettingsTabType> | undefined,
-): boolean {
-	return !allowedTabTypes || allowedTabTypes.has(section.tabType);
 }
 
 function toSettingsSectionConfig(section: SectionDefinition, i18n: I18n): SettingsSectionConfig {
@@ -122,11 +117,8 @@ export function isSectionIdValid(sectionId: string, tabType?: UserSettingsTabTyp
 	});
 }
 
-export function getSearchableItemsFromRegistry(
-	i18n: I18n,
-	allowedTabTypes?: Set<UserSettingsTabType>,
-): Array<SearchableSettingItem> {
-	return SECTION_REGISTRY.filter(
-		(section) => sectionMatchesAllowedTabs(section, allowedTabTypes) && isSectionVisible(section),
-	).map((section) => toSearchableSettingItem(section, i18n));
+export function getSearchableItemsFromRegistry(i18n: I18n): Array<SearchableSettingItem> {
+	return SECTION_REGISTRY.filter((section) => isSectionVisible(section)).map((section) =>
+		toSearchableSettingItem(section, i18n),
+	);
 }

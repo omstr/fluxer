@@ -4,10 +4,10 @@ import {type ChannelID, createChannelID, type GuildID} from '@app/api/BrandedTyp
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import type {ThreadView} from '@app/api/channel/services/thread/ThreadMappers';
 import {loadThreadViews} from '@app/api/channel/services/thread/ThreadViews';
-import {guildActive} from '@app/api/experiment/ChannelThreadsGate';
 import {Logger} from '@app/api/Logger';
 import {getThreadSearchService} from '@app/api/SearchFactory';
 import type {IThreadSearchService} from '@app/api/search/IThreadSearchService';
+import {runSearchWrite} from '@app/api/search/SearchBackgroundWrite';
 import type {SearchResult} from '@fluxer/schema/src/contracts/search/SearchAdapterTypes';
 import type {
 	SearchableThread,
@@ -26,7 +26,7 @@ export function threadSearchCursor(id: bigint): ThreadSearchCursor {
 	return {createdAt: snowflakeToDate(id).getTime(), idSequence: Number(id & ((1n << TIMESTAMP_SHIFT) - 1n))};
 }
 
-export function toSearchableThread(view: ThreadView): SearchableThread {
+function toSearchableThread(view: ThreadView): SearchableThread {
 	const {channel, state} = view;
 	return {
 		id: channel.id.toString(),
@@ -55,7 +55,6 @@ export async function syncThreadSearchDocument(repository: ChannelRepository, th
 	const service = await readyService();
 	if (!service) return;
 	const state = await repository.threads.getState(threadId);
-	if (state && !guildActive(state.guildId)) return;
 	const [view] = state ? await loadThreadViews(repository, [state]) : [];
 	if (!view) {
 		await service.deleteDocument(threadId.toString());
@@ -75,9 +74,16 @@ export async function deleteThreadSearchDocuments(threadIds: ReadonlyArray<Chann
 	}
 }
 
+export function queueThreadSearchDocumentDeletion(threadIds: ReadonlyArray<ChannelID>): void {
+	if (threadIds.length === 0) return;
+	runSearchWrite('Failed to delete thread search documents', () => deleteThreadSearchDocuments(threadIds), {
+		context: {count: threadIds.length},
+	});
+}
+
 export async function backfillThreadSearch(repository: ChannelRepository, guildId: GuildID): Promise<number> {
 	const service = await readyService();
-	if (!service || !guildActive(guildId)) return 0;
+	if (!service) return 0;
 	const threadIds = await repository.threads.listGuildThreadIds(guildId);
 	let indexed = 0;
 	for (let offset = 0; offset < threadIds.length; offset += BACKFILL_BATCH_SIZE) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type {ApiContext} from '@app/api/ApiContext';
+import {buildAdminDownloadUrl} from '@app/api/admin/AdminSignedDownloads';
 import type {AdminAuditService} from '@app/api/admin/services/AdminAuditService';
 import {
 	describeReporterNotice,
@@ -14,26 +15,26 @@ import {
 	type ReportID,
 	type UserID,
 } from '@app/api/BrandedTypes';
-import {Config} from '@app/api/Config';
 import type {ChannelRepository} from '@app/api/channel/ChannelRepository';
 import {makeAttachmentCdnKey} from '@app/api/channel/services/message/MessageHelpers';
 import {
+	adminMessageResponseAccess,
 	createMessageResponseDataService,
-	type MessageResponseAccessContext,
-	messageResponseAccessForChannel,
-	messageResponseAccessForGuild,
 } from '@app/api/channel/services/message/MessageResponseDataService';
 import {resolveNsfwScopeChannel} from '@app/api/channel/utils/ThreadNsfwScope';
 import type {MessageAttachment} from '@app/api/database/types/MessageTypes';
+import type {IARReportNoteRow} from '@app/api/database/types/ReportTypes';
 import type {GuildRepository} from '@app/api/guild/repositories/GuildRepository';
 import type {IStorageService} from '@app/api/infrastructure/IStorageService';
 import type {UserCacheService} from '@app/api/infrastructure/UserCacheService';
 import {Logger} from '@app/api/Logger';
 import type {RequestCache} from '@app/api/middleware/RequestCacheMiddleware';
 import {createRequestCache} from '@app/api/middleware/RequestCacheMiddleware';
+import type {Guild} from '@app/api/models/Guild';
 import {describeReportFlowAnswers} from '@app/api/report/flows/ReportFlowRegistry';
 import {findReportReason, listReportReasons} from '@app/api/report/flows/ReportReasonCatalog';
 import type {IARMessageContext, IARSubmission} from '@app/api/report/ReportModels';
+import type {ReportRepository} from '@app/api/report/ReportRepository';
 import type {ReportService} from '@app/api/report/ReportService';
 import {getReportSearchService} from '@app/api/SearchFactory';
 import {isHiddenPartial} from '@app/api/user/ProfileVisibility';
@@ -41,11 +42,16 @@ import {formatUserTag} from '@app/api/user/UserTag';
 import {assertSafeByteSize} from '@app/api/utils/ByteSizeUtils';
 import {AdminACLs} from '@fluxer/constants/src/AdminACLs';
 import {DELETED_USER_DISCRIMINATOR, DELETED_USER_USERNAME} from '@fluxer/constants/src/UserConstants';
+import {ValidationErrorCodes} from '@fluxer/constants/src/ValidationErrorCodes';
 import {FeatureTemporarilyDisabledError} from '@fluxer/errors/src/domains/core/FeatureTemporarilyDisabledError';
+import {InputValidationError} from '@fluxer/errors/src/domains/core/InputValidationError';
 import {UnknownReportError} from '@fluxer/errors/src/domains/moderation/UnknownReportError';
 import type {ReportSearchFilters} from '@fluxer/schema/src/contracts/search/SearchDocumentTypes';
+import type {ReportNoteListResponse, ReportNoteResponse} from '@fluxer/schema/src/domains/admin/AdminReportNoteSchemas';
 import type {
 	AdminReportReasonsResponse,
+	ReportAdminResponseSchema,
+	ReportItemOutcome,
 	SearchReportsRequest,
 	UpdateReportRequest,
 } from '@fluxer/schema/src/domains/admin/AdminSchemas';
@@ -53,10 +59,12 @@ import type {MessageResponse} from '@fluxer/schema/src/domains/message/MessageRe
 import type {ReportProfileAssetSnapshot} from '@fluxer/schema/src/domains/report/ReportProfileSnapshotSchemas';
 import type {UserPartialResponse} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import {seconds} from 'itty-time';
+import type {z} from 'zod';
 
 interface AdminReportServiceDeps {
 	apiContext: ApiContext;
 	reportService: ReportService;
+	reportRepository: ReportRepository;
 	guildRepository: GuildRepository;
 	channelRepository: ChannelRepository;
 	storageService: IStorageService;
@@ -65,18 +73,57 @@ interface AdminReportServiceDeps {
 	reporterResolutionNotifier: ReporterResolutionNotifier;
 }
 
-type StaffReportResolution = NonNullable<UpdateReportRequest['resolution']>;
+interface StaffReportResolution {
+	adminUserId: UserID;
+	publicComment: string | null;
+	auditLogReason: string | null;
+	notifyReporter: boolean;
+	resolution: UpdateReportRequest['resolution'];
+	outcome?: ReportItemOutcome;
+	duplicateOf?: ReportID;
+}
+
+function refuse(path: 'outcome' | 'duplicate_of'): never {
+	throw InputValidationError.fromCode(path, ValidationErrorCodes.REPORT_OUTCOME_INVALID);
+}
+
+function staffOutcome(
+	resolution: UpdateReportRequest['resolution'],
+	outcome: ReportItemOutcome | undefined,
+	duplicateOf: ReportID | undefined,
+): ReportItemOutcome | null {
+	if (resolution !== 'duplicate' && duplicateOf !== undefined) refuse('duplicate_of');
+	switch (resolution) {
+		case 'no_violation':
+			if (outcome !== undefined && outcome !== 'no_violation') refuse('outcome');
+			return 'no_violation';
+		case 'actioned':
+			if (outcome === undefined || outcome === 'no_violation') refuse('outcome');
+			return outcome;
+		case 'duplicate':
+			if (outcome !== undefined) refuse('outcome');
+			if (duplicateOf === undefined) refuse('duplicate_of');
+			return null;
+	}
+}
+
+interface ChannelContext {
+	nsfw: boolean | null;
+	contentWarningLevel: number;
+	contentWarningText: string | null;
+	guildId: GuildID | null;
+}
 
 interface ReportLookupCache {
-	channelNsfwByChannelId: Map<string, boolean | null>;
-	guildNsfwLevelByGuildId: Map<string, number | null>;
+	channelContextByChannelId: Map<string, ChannelContext | null>;
+	guildByGuildId: Map<string, Guild | null>;
 	reporterEmailByReporterId: Map<string, Promise<string | null>>;
 }
 
 function createReportLookupCache(): ReportLookupCache {
 	return {
-		channelNsfwByChannelId: new Map(),
-		guildNsfwLevelByGuildId: new Map(),
+		channelContextByChannelId: new Map(),
+		guildByGuildId: new Map(),
 		reporterEmailByReporterId: new Map(),
 	};
 }
@@ -103,6 +150,15 @@ function mapMissingAttachmentToResponse(attachment: MessageAttachment) {
 	};
 }
 
+function toReportNoteResponse(note: IARReportNoteRow): ReportNoteResponse {
+	return {
+		note_id: note.note_id.toString(),
+		author_id: note.author_id.toString(),
+		body: note.body,
+		created_at: note.created_at.toISOString(),
+	};
+}
+
 function mapReportReasonFields(report: IARSubmission) {
 	const reason = report.reason ? findReportReason(report.reason) : null;
 	const flow =
@@ -126,26 +182,6 @@ function mapReportReasonFields(report: IARSubmission) {
 export class AdminReportService {
 	constructor(private readonly deps: AdminReportServiceDeps) {}
 
-	async listReports(status: number, acls: ReadonlySet<string>, limit?: number, offset?: number) {
-		const {reportService} = this.deps;
-		const requestedLimit = limit || 50;
-		const currentOffset = offset || 0;
-		const {reports, total} = await reportService.listReportsByStatus(status, requestedLimit, currentOffset);
-		const requestCache = createRequestCache();
-		const reportLookupCache = createReportLookupCache();
-		const reportResponses = await Promise.all(
-			reports.map((report: IARSubmission) =>
-				this.mapReportToResponse(report, false, requestCache, acls, reportLookupCache),
-			),
-		);
-		return {
-			reports: reportResponses,
-			total,
-			offset: currentOffset,
-			limit: requestedLimit,
-		};
-	}
-
 	listReportReasons(): AdminReportReasonsResponse {
 		return {
 			reasons: listReportReasons().map((reason) => ({
@@ -164,25 +200,57 @@ export class AdminReportService {
 		const report = await reportService.getReport(reportId);
 		const requestCache = createRequestCache();
 		const reportLookupCache = createReportLookupCache();
-		return this.mapReportToResponse(report, true, requestCache, acls, reportLookupCache);
+		const [response, notes] = await Promise.all([
+			this.mapReportToResponse(report, true, requestCache, acls, reportLookupCache),
+			this.deps.reportRepository.listNotes(reportId),
+		]);
+		return {...response, notes: notes.map(toReportNoteResponse)};
+	}
+
+	async listNotes(reportId: ReportID): Promise<ReportNoteListResponse> {
+		await this.deps.reportService.getReport(reportId);
+		const notes = await this.deps.reportRepository.listNotes(reportId);
+		return {notes: notes.map(toReportNoteResponse)};
+	}
+
+	async addNote(reportId: ReportID, body: string, authorId: UserID): Promise<ReportNoteResponse> {
+		await this.deps.reportService.getReport(reportId);
+		const note: IARReportNoteRow = {
+			report_id: reportId,
+			note_id: await this.deps.apiContext.services.snowflake.generate(),
+			author_id: authorId,
+			body,
+			created_at: new Date(),
+		};
+		await this.deps.reportRepository.addNote(note);
+		return toReportNoteResponse(note);
 	}
 
 	async resolveReport(
 		reportId: ReportID,
-		adminUserId: UserID,
-		publicComment: string | null,
-		auditLogReason: string | null,
-		notifyReporter: boolean,
-		resolution?: StaffReportResolution,
+		{
+			adminUserId,
+			publicComment,
+			auditLogReason,
+			notifyReporter,
+			resolution,
+			outcome,
+			duplicateOf,
+		}: StaffReportResolution,
 	) {
 		const {reportService, auditService, reporterResolutionNotifier} = this.deps;
+		const reporterOutcome =
+			staffOutcome(resolution, outcome, duplicateOf) ?? (await this.duplicatedOutcome(reportId, duplicateOf));
 		const sentComment = notifyReporter ? publicComment : null;
 		const internalComment = notifyReporter ? null : publicComment;
 		const resolvedReport = await reportService.resolveReport(reportId, adminUserId, sentComment, auditLogReason, {
 			outcome: resolution,
 			resolvedBy: 'staff',
+			reporterOutcome,
 		});
-		const notice = await reporterResolutionNotifier.notifyReporterOfResolution(resolvedReport, sentComment);
+		const notice = reporterOutcome
+			? await reporterResolutionNotifier.notifyReporterOfResolution(resolvedReport, sentComment, reporterOutcome)
+			: null;
 		await auditService.createAuditLog({
 			adminUserId,
 			targetType: 'report',
@@ -194,8 +262,12 @@ export class AdminReportService {
 				['report_type', resolvedReport.reportType.toString()],
 				['notify_reporter', notifyReporter ? 'true' : 'false'],
 				...(internalComment ? [['internal_comment', internalComment] as [string, string]] : []),
-				...describeReporterNotice(notice),
-				...(resolution ? [['resolution', resolution] as [string, string]] : []),
+				...(notice
+					? describeReporterNotice(notice)
+					: [['reporter_notice_skipped', 'duplicate_outcome_unknown'] as [string, string]]),
+				['resolution', resolution],
+				...(duplicateOf ? [['duplicate_of', duplicateOf.toString()] as [string, string]] : []),
+				...(reporterOutcome ? [['outcome', reporterOutcome] as [string, string]] : []),
 			]),
 		});
 		return {
@@ -204,6 +276,16 @@ export class AdminReportService {
 			resolved_at: resolvedReport.resolvedAt?.toISOString() ?? null,
 			public_comment: resolvedReport.publicComment,
 		};
+	}
+
+	private async duplicatedOutcome(
+		reportId: ReportID,
+		duplicateOf: ReportID | undefined,
+	): Promise<ReportItemOutcome | null> {
+		if (duplicateOf === undefined) return null;
+		if (duplicateOf === reportId) refuse('duplicate_of');
+		const original = await this.deps.reportService.getReport(duplicateOf);
+		return original.reporterOutcome;
 	}
 
 	async searchReports(data: SearchReportsRequest, acls: ReadonlySet<string>) {
@@ -303,20 +385,21 @@ export class AdminReportService {
 		const reporterInfo = await this.buildUserTag(report.reporterId, requestCache);
 		const reportedUserInfo = await this.buildUserTag(report.reportedUserId, requestCache);
 		const canViewReporterPii = acls.has(AdminACLs.REPORT_VIEW_REPORTER_PII) || acls.has(AdminACLs.WILDCARD);
-		const reportedGuildNsfwLevel =
-			report.reportedGuildNsfw !== null
-				? report.reportedGuildNsfw
-					? 3
-					: 0
-				: await this.getGuildNsfwLevelForContext(
-						report.reportedChannelId,
-						report.reportedGuildId ?? report.guildContextId ?? null,
-						reportLookupCache,
-					);
+		let reportedGuildNsfwLevel: number | null;
+		if (report.reportedGuildNsfw !== null) {
+			reportedGuildNsfwLevel = report.reportedGuildNsfw ? 3 : 0;
+		} else {
+			const channel = await this.getChannelContext(report.reportedChannelId, reportLookupCache);
+			const guild = await this.getGuild(
+				report.reportedGuildId ?? report.guildContextId ?? channel?.guildId ?? null,
+				reportLookupCache,
+			);
+			reportedGuildNsfwLevel = guild?.nsfwLevel ?? null;
+		}
 		const reportedChannelNsfw =
 			report.reportedChannelEffectiveNsfw !== null
 				? report.reportedChannelEffectiveNsfw
-				: await this.getChannelNsfwState(report.reportedChannelId, reportLookupCache);
+				: ((await this.getChannelContext(report.reportedChannelId, reportLookupCache))?.nsfw ?? null);
 		const baseResponse = {
 			report_id: report.reportId.toString(),
 			reporter_id: report.reporterId?.toString() ?? null,
@@ -376,7 +459,7 @@ export class AdminReportService {
 		if (!includeContext) {
 			return baseResponse;
 		}
-		const authorBotFlags = await this.getContextAuthorBotFlags(report, requestCache);
+		const authors = await this.getContextAuthors(report, requestCache);
 		const messageContext = (
 			await Promise.all(
 				(report.messageContext ?? []).map((message) =>
@@ -385,7 +468,7 @@ export class AdminReportService {
 						report.reportedChannelId ?? null,
 						report.reportedGuildId ?? report.guildContextId ?? null,
 						reportLookupCache,
-						authorBotFlags,
+						authors,
 					),
 				),
 			)
@@ -418,10 +501,10 @@ export class AdminReportService {
 		return email;
 	}
 
-	private async getContextAuthorBotFlags(
+	private async getContextAuthors(
 		report: IARSubmission,
 		requestCache: RequestCache,
-	): Promise<Map<string, boolean | null>> {
+	): Promise<Map<string, UserPartialResponse>> {
 		const authorIds = [
 			...new Set((report.messageContext ?? []).flatMap((message) => (message.authorId ? [message.authorId] : []))),
 		];
@@ -430,9 +513,9 @@ export class AdminReportService {
 		}
 		try {
 			const partials = await this.deps.userCacheService.getUserPartialResponses(authorIds, requestCache);
-			return new Map([...partials].map(([userId, partial]) => [userId.toString(), mapUserPartialBotFlag(partial)]));
+			return new Map([...partials].map(([userId, partial]) => [userId.toString(), partial]));
 		} catch (error) {
-			Logger.warn({reportId: report.reportId.toString(), error}, 'Failed to resolve author bot flags for report');
+			Logger.warn({reportId: report.reportId.toString(), error}, 'Failed to resolve context authors for report');
 			return new Map();
 		}
 	}
@@ -444,20 +527,25 @@ export class AdminReportService {
 		}
 		const asset = (value: ReportProfileAssetSnapshot | null) => this.mapProfileSnapshotAsset(report.reportId, value);
 		const {user, member, guild} = snapshot;
+		const capturedAt = snapshot.captured_at;
+		let userResponse: NonNullable<z.infer<typeof ReportAdminResponseSchema>['reported_profile_snapshot']>['user'] =
+			null;
+		if (user) {
+			userResponse = {
+				id: user.id,
+				username: user.username,
+				discriminator: user.discriminator === null ? null : user.discriminator.toString().padStart(4, '0'),
+				global_name: user.global_name,
+				bio: user.bio,
+				pronouns: user.pronouns,
+				custom_status: user.custom_status,
+				avatar: await asset(user.avatar),
+				banner: await asset(user.banner),
+			};
+		}
 		return {
-			captured_at: snapshot.captured_at,
-			user: user
-				? {
-						id: user.id,
-						username: user.username,
-						discriminator: user.discriminator === null ? null : user.discriminator.toString().padStart(4, '0'),
-						global_name: user.global_name,
-						bio: user.bio,
-						pronouns: user.pronouns,
-						avatar: await asset(user.avatar),
-						banner: await asset(user.banner),
-					}
-				: null,
+			captured_at: capturedAt,
+			user: userResponse,
 			member: member
 				? {
 						guild_id: member.guild_id,
@@ -493,10 +581,11 @@ export class AdminReportService {
 			return {hash: asset.hash, url: null};
 		}
 		try {
-			const url = await this.deps.storageService.getPresignedDownloadURL({
-				bucket: Config.s3.buckets.reports,
+			const url = await buildAdminDownloadUrl(this.deps.storageService, {
+				bucket: 'reports',
 				key: asset.key,
-				expiresIn: seconds('5 minutes'),
+				filename: asset.key.split('/').at(-1) ?? asset.hash,
+				expiresInSeconds: seconds('5 minutes'),
 			});
 			return {hash: asset.hash, url};
 		} catch (error) {
@@ -516,7 +605,7 @@ export class AdminReportService {
 				const channelId = message.channelId ?? report.reportedChannelId;
 				if (!channelId) return null;
 				try {
-					const access = await this.getMessageResponseAccessForAdmin(channelId);
+					const access = await adminMessageResponseAccess(this.deps.channelRepository, channelId);
 					return await createMessageResponseDataService().getMessage({
 						userId: createUserID(0n),
 						channelId,
@@ -540,12 +629,6 @@ export class AdminReportService {
 		return responses.filter((message): message is MessageResponse => message !== null);
 	}
 
-	private async getMessageResponseAccessForAdmin(channelId: ChannelID): Promise<MessageResponseAccessContext> {
-		const channel = await this.deps.channelRepository.channelData.findUnique(channelId);
-		const access = channel ? messageResponseAccessForChannel(channel) : messageResponseAccessForGuild(null);
-		return {...access, includeHidden: true};
-	}
-
 	private async getMutualDmChannelId(report: IARSubmission): Promise<string | null> {
 		if (report.reportType !== 1 || !report.reporterId || !report.reportedUserId) {
 			return null;
@@ -560,15 +643,16 @@ export class AdminReportService {
 		fallbackChannelId: ChannelID | null,
 		fallbackGuildId: GuildID | null,
 		reportLookupCache: ReportLookupCache,
-		authorBotFlags: Map<string, boolean | null>,
+		authors: Map<string, UserPartialResponse>,
 	) {
 		const channelId = message.channelId ?? fallbackChannelId;
 		if (!channelId) {
 			return null;
 		}
 		const authorId = (message.authorId ?? message.webhookId ?? 0n).toString();
-		const channelNsfw = await this.getChannelNsfwState(channelId, reportLookupCache);
-		const guildNsfwLevel = await this.getGuildNsfwLevelForContext(channelId, fallbackGuildId, reportLookupCache);
+		const channel = await this.getChannelContext(channelId, reportLookupCache);
+		const guild = await this.getGuild(fallbackGuildId ?? channel?.guildId ?? null, reportLookupCache);
+		const author = authors.get(authorId);
 		const attachments =
 			message.attachments && message.attachments.length > 0
 				? (
@@ -593,83 +677,68 @@ export class AdminReportService {
 		return {
 			id: message.messageId.toString(),
 			channel_id: channelId.toString(),
-			channel_nsfw: channelNsfw,
-			channel_content_warning_level: null,
-			channel_content_warning_text: null,
+			channel_nsfw: channel?.nsfw ?? null,
+			channel_content_warning_level: channel?.contentWarningLevel ?? null,
+			channel_content_warning_text: channel?.contentWarningText ?? null,
 			guild_id: fallbackGuildId ? fallbackGuildId.toString() : null,
-			guild_nsfw_level: guildNsfwLevel,
-			guild_nsfw: null,
-			guild_content_warning_level: null,
-			guild_content_warning_text: null,
+			guild_nsfw_level: guild?.nsfwLevel ?? null,
+			guild_nsfw: guild?.nsfw ?? null,
+			guild_content_warning_level: guild?.contentWarningLevel ?? null,
+			guild_content_warning_text: guild?.contentWarningText ?? null,
 			content: message.content ?? '',
 			timestamp: message.timestamp.toISOString(),
 			attachments,
 			author_id: authorId,
 			author_username: message.authorUsername,
-			author_global_name: null,
+			author_global_name: author?.global_name ?? null,
 			author_discriminator: message.authorDiscriminator.toString().padStart(4, '0'),
 			author_avatar: message.authorAvatarHash,
 			webhook_id: message.webhookId?.toString() ?? null,
-			author_bot: message.authorId ? (authorBotFlags.get(authorId) ?? null) : null,
+			author_bot: author ? mapUserPartialBotFlag(author) : null,
 			missing_attachments: message.missingAttachments
 				.filter((attachment) => attachment.attachment_id != null && attachment.filename)
 				.map(mapMissingAttachmentToResponse),
 		};
 	}
 
-	private async getChannelNsfwState(
+	private async getChannelContext(
 		channelId: ChannelID | null,
 		reportLookupCache: ReportLookupCache,
-	): Promise<boolean | null> {
+	): Promise<ChannelContext | null> {
 		if (!channelId) {
 			return null;
 		}
 		const channelIdString = channelId.toString();
-		if (reportLookupCache.channelNsfwByChannelId.has(channelIdString)) {
-			return reportLookupCache.channelNsfwByChannelId.get(channelIdString) ?? null;
+		if (reportLookupCache.channelContextByChannelId.has(channelIdString)) {
+			return reportLookupCache.channelContextByChannelId.get(channelIdString) ?? null;
 		}
 		const channel = await this.deps.channelRepository.channelData.findUnique(channelId);
 		const scope = channel
 			? await resolveNsfwScopeChannel(channel, (id) => this.deps.channelRepository.channelData.findUnique(id))
 			: null;
-		const channelNsfw = scope?.isNsfw ?? null;
-		reportLookupCache.channelNsfwByChannelId.set(channelIdString, channelNsfw);
-		return channelNsfw;
+		const context = channel
+			? {
+					nsfw: scope?.isNsfw ?? null,
+					contentWarningLevel: channel.contentWarningLevel,
+					contentWarningText: channel.contentWarningText,
+					guildId: channel.guildId ?? null,
+				}
+			: null;
+		reportLookupCache.channelContextByChannelId.set(channelIdString, context);
+		return context;
 	}
 
-	private async getGuildNsfwLevel(
-		guildId: GuildID | null,
-		reportLookupCache: ReportLookupCache,
-	): Promise<number | null> {
+	private async getGuild(guildId: GuildID | null, reportLookupCache: ReportLookupCache): Promise<Guild | null> {
 		if (!guildId) {
 			return null;
 		}
 		const guildIdString = guildId.toString();
-		if (reportLookupCache.guildNsfwLevelByGuildId.has(guildIdString)) {
-			return reportLookupCache.guildNsfwLevelByGuildId.get(guildIdString) ?? null;
+		if (reportLookupCache.guildByGuildId.has(guildIdString)) {
+			return reportLookupCache.guildByGuildId.get(guildIdString) ?? null;
 		}
 		const guild = await this.deps.guildRepository.findUnique(guildId);
-		const guildNsfwLevel = guild?.nsfwLevel ?? null;
-		reportLookupCache.guildNsfwLevelByGuildId.set(guildIdString, guildNsfwLevel);
-		return guildNsfwLevel;
-	}
-
-	private async getGuildNsfwLevelForContext(
-		channelId: ChannelID | null,
-		fallbackGuildId: GuildID | null,
-		reportLookupCache: ReportLookupCache,
-	): Promise<number | null> {
-		if (fallbackGuildId) {
-			return this.getGuildNsfwLevel(fallbackGuildId, reportLookupCache);
-		}
-		if (!channelId) {
-			return null;
-		}
-		const channel = await this.deps.channelRepository.channelData.findUnique(channelId);
-		if (!channel?.guildId) {
-			return null;
-		}
-		return this.getGuildNsfwLevel(channel.guildId, reportLookupCache);
+		reportLookupCache.guildByGuildId.set(guildIdString, guild);
+		return guild;
 	}
 
 	private async mapReportAttachmentToResponse(
@@ -693,10 +762,11 @@ export class AdminReportService {
 		const filename = String(attachment.filename);
 		const key = makeAttachmentCdnKey(channelId, attachmentId, filename);
 		try {
-			const url = await storageService.getPresignedDownloadURL({
-				bucket: Config.s3.buckets.reports,
+			const url = await buildAdminDownloadUrl(storageService, {
+				bucket: 'reports',
 				key,
-				expiresIn: seconds('5 minutes'),
+				filename,
+				expiresInSeconds: seconds('5 minutes'),
 			});
 			return {
 				id: attachment.attachment_id.toString(),

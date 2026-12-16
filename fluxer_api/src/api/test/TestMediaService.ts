@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import {Config} from '@app/api/Config';
 import {
 	IMediaService,
-	type MediaProxyFrameRequest,
-	type MediaProxyFrameResponse,
 	type MediaProxyMetadataRequest,
 	type MediaProxyMetadataResponse,
 	type MediaProxySniffResponse,
+	type MediaProxyStorageObject,
+	type MediaProxyStrippedObject,
 } from '@app/api/infrastructure/IMediaService';
 import type {IStorageService} from '@app/api/infrastructure/IStorageService';
+import {ExplicitContentCannotBeSentError} from '@fluxer/errors/src/domains/moderation/ExplicitContentCannotBeSentError';
+
+export const TEST_EXPLICIT_MEDIA_MARKER = 'explicit-media-fixture';
+const TEST_EXPLICIT_MEDIA_PROBABILITY = 0.97;
 
 export class TestMediaService extends IMediaService {
 	constructor(private readonly storageService: IStorageService) {
@@ -18,6 +23,21 @@ export class TestMediaService extends IMediaService {
 	}
 
 	async getMetadata(request: MediaProxyMetadataRequest): Promise<MediaProxyMetadataResponse | null> {
+		const metadata = await this.describe(request);
+		if (!metadata || request.nsfw === 'allow') {
+			return metadata;
+		}
+		const name = mediaRequestName(request);
+		if (!name.includes(TEST_EXPLICIT_MEDIA_MARKER)) {
+			return metadata;
+		}
+		if (request.nsfw === 'block') {
+			throw new ExplicitContentCannotBeSentError(TEST_EXPLICIT_MEDIA_PROBABILITY);
+		}
+		return {...metadata, nsfw: true, nsfw_probability: TEST_EXPLICIT_MEDIA_PROBABILITY};
+	}
+
+	private async describe(request: MediaProxyMetadataRequest): Promise<MediaProxyMetadataResponse | null> {
 		if (request.type === 'base64') {
 			return this.analyzeBase64Image(request.base64);
 		}
@@ -84,24 +104,30 @@ export class TestMediaService extends IMediaService {
 		return 'https://media-proxy.test';
 	}
 
-	async getThumbnail(): Promise<Buffer | null> {
-		return Buffer.alloc(1024);
-	}
-
 	async sniffUpload(_uploadFilename: string): Promise<MediaProxySniffResponse | null> {
 		return {content_type: null};
 	}
 
-	async extractFrames(_request: MediaProxyFrameRequest): Promise<MediaProxyFrameResponse> {
-		return {
-			frames: [
-				{
-					timestamp: 0,
-					mime_type: 'image/png',
-					base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-				},
-			],
-		};
+	async stripObjectMetadata(
+		source: MediaProxyStorageObject,
+		contentType: string,
+		outputPath: string,
+	): Promise<MediaProxyStrippedObject | null> {
+		await fs.promises.writeFile(outputPath, await this.storageService.readObject(source.bucket, source.key));
+		return {contentType, width: 100, height: 100};
+	}
+
+	async stripImageMetadata(image: Uint8Array): Promise<Uint8Array | null> {
+		return image;
+	}
+
+	async getAudioDurationSeconds(base64: string): Promise<number | null> {
+		const buffer = Buffer.from(base64, 'base64');
+		if (!this.isWav(buffer) || buffer.length < 44) {
+			return null;
+		}
+		const byteRate = buffer.readUInt32LE(28);
+		return byteRate > 0 ? buffer.readUInt32LE(40) / byteRate : null;
 	}
 
 	private analyzeBase64Image(base64: string): MediaProxyMetadataResponse | null {
@@ -110,23 +136,33 @@ export class TestMediaService extends IMediaService {
 			if (buffer.length === 0) {
 				return null;
 			}
-			const format = this.detectImageFormat(buffer);
+			const format = this.detectImageFormat(buffer) ?? (this.isWav(buffer) ? 'wav' : null);
 			if (!format) {
 				return null;
 			}
+			const dimensions = this.readPngDimensions(buffer, format);
 			return {
 				format,
 				content_type: this.contentTypeForFormat(format),
 				content_hash: crypto.createHash('md5').update(buffer).digest('hex'),
 				size: buffer.length,
-				width: 128,
-				height: 128,
-				animated: format === 'gif',
+				width: dimensions?.width ?? 128,
+				height: dimensions?.height ?? 128,
+				animated: this.isAnimatedImage(buffer, format),
 				nsfw: false,
 			};
 		} catch (_error) {
 			return null;
 		}
+	}
+
+	private readPngDimensions(buffer: Buffer, format: string): {width: number; height: number} | null {
+		if (format !== 'png' || buffer.length < 24 || buffer.toString('latin1', 12, 16) !== 'IHDR') {
+			return null;
+		}
+		const width = buffer.readUInt32BE(16);
+		const height = buffer.readUInt32BE(20);
+		return width > 0 && height > 0 ? {width, height} : null;
 	}
 
 	private detectImageFormat(buffer: Buffer): string | null {
@@ -190,6 +226,10 @@ export class TestMediaService extends IMediaService {
 		);
 	}
 
+	private isWav(bytes: Buffer): boolean {
+		return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WAVE';
+	}
+
 	private isJpeg(bytes: Buffer): boolean {
 		return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
 	}
@@ -212,6 +252,20 @@ export class TestMediaService extends IMediaService {
 	private contentTypeForFormat(format: string): string {
 		if (format === 'jpeg') return 'image/jpeg';
 		if (format === 'svg') return 'image/svg+xml';
+		if (format === 'wav') return 'audio/wav';
 		return `image/${format}`;
+	}
+}
+
+function mediaRequestName(request: MediaProxyMetadataRequest): string {
+	switch (request.type) {
+		case 'external':
+			return request.url;
+		case 'upload':
+			return `${request.upload_filename} ${request.filename ?? ''}`;
+		case 's3':
+			return request.key;
+		default:
+			return '';
 	}
 }

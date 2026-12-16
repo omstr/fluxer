@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {DESKTOP_APP_NAME} from '@electron/common/DesktopIdentity';
-import {checkForUpdatesFromShell} from '@electron/main/DesktopUpdatePrompt';
+import {canCheckForUpdatesFromShell, checkForUpdatesFromShell} from '@electron/main/DesktopUpdatePrompt';
 import {onLocaleChange, t} from '@electron/main/MainI18n';
 import {openExternalDeduped} from '@electron/main/OpenExternal';
 import {buildTroubleshootingMenuItems} from '@electron/main/Troubleshooting';
-import {getMainWindow, toggleWindowDevTools} from '@electron/main/Window';
+import {
+	closeWindowFromUser,
+	getMainWindow,
+	reloadWindowAfterBootStateFlush,
+	toggleWindowDevTools,
+} from '@electron/main/Window';
 import {type BaseWindow, BrowserWindow, Menu, type MenuItem, type MenuItemConstructorOptions} from 'electron';
 
 const MACOS_HELP_MENU_TITLE_AUTODETECT_OPT_OUT = '\u200C';
@@ -31,7 +36,7 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 					role: 'about',
 					label: t('desktop.appMenu.about', {appName}),
 				},
-				checkForUpdatesItem(),
+				...(canCheckForUpdatesFromShell() ? [checkForUpdatesItem()] : []),
 				{type: 'separator'},
 				{
 					label: t('desktop.appMenu.preferences'),
@@ -44,14 +49,14 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 					},
 				},
 				{type: 'separator'},
-				{role: 'services'},
+				{role: 'services', label: t('desktop.appMenu.services')},
 				{type: 'separator'},
 				{
 					role: 'hide',
 					label: t('desktop.appMenu.hide', {appName}),
 				},
-				{role: 'hideOthers'},
-				{role: 'unhide'},
+				{role: 'hideOthers', label: t('desktop.appMenu.hideOthers')},
+				{role: 'unhide', label: t('desktop.appMenu.showAll')},
 				{type: 'separator'},
 				{
 					role: 'quit',
@@ -63,7 +68,7 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 	template.push({
 		label: t('desktop.appMenu.file'),
 		submenu: isMac
-			? [{role: 'close'}]
+			? [{role: 'close', label: t('desktop.appMenu.close')}]
 			: [
 					{
 						label: t('desktop.appMenu.preferencesPlain'),
@@ -121,8 +126,22 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 	template.push({
 		label: t('desktop.appMenu.view'),
 		submenu: [
-			{role: 'reload', label: t('desktop.appMenu.reload')},
-			{role: 'forceReload', label: t('desktop.appMenu.forceReload')},
+			{
+				label: t('desktop.appMenu.reload'),
+				accelerator: 'CmdOrCtrl+R',
+				click: (_menuItem, browserWindow) => {
+					const targetWindow = browserWindow instanceof BrowserWindow ? browserWindow : getMainWindow();
+					if (targetWindow) reloadWindowAfterBootStateFlush(targetWindow, false);
+				},
+			},
+			{
+				label: t('desktop.appMenu.forceReload'),
+				accelerator: 'Shift+CmdOrCtrl+R',
+				click: (_menuItem, browserWindow) => {
+					const targetWindow = browserWindow instanceof BrowserWindow ? browserWindow : getMainWindow();
+					if (targetWindow) reloadWindowAfterBootStateFlush(targetWindow, true);
+				},
+			},
 			{
 				label: t('desktop.appMenu.toggleDeveloperTools'),
 				accelerator: isMac ? 'Alt+Command+I' : 'Ctrl+Shift+I',
@@ -181,23 +200,33 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 	});
 	template.push({
 		label: t('desktop.appMenu.window'),
+		...(isMac ? {role: 'window' as const} : {}),
 		submenu: [
-			{role: 'minimize', label: t('desktop.appMenu.minimize')},
+			isMac
+				? {role: 'minimize', label: t('desktop.appMenu.minimize')}
+				: {
+						label: t('desktop.appMenu.minimize'),
+						click: (_menuItem: MenuItem, browserWindow: BaseWindow | undefined) => {
+							const targetWindow = browserWindow ?? getMainWindow();
+							if (targetWindow && !targetWindow.isDestroyed()) {
+								targetWindow.minimize();
+							}
+						},
+					},
 			{role: 'zoom', label: t('desktop.appMenu.zoomWindow')},
 			...(isMac
-				? [
-						{type: 'separator' as const},
-						{role: 'front' as const},
-						{type: 'separator' as const},
-						{role: 'window' as const},
-					]
+				? [{type: 'separator' as const}, {role: 'front' as const, label: t('desktop.appMenu.bringAllToFront')}]
 				: [
 						{
 							label: t('desktop.appMenu.close'),
 							click: (_menuItem: MenuItem, browserWindow: BaseWindow | undefined) => {
 								const targetWindow = browserWindow ?? getMainWindow();
 								if (targetWindow && !targetWindow.isDestroyed()) {
-									targetWindow.close();
+									if (targetWindow instanceof BrowserWindow) {
+										closeWindowFromUser(targetWindow);
+									} else {
+										targetWindow.close();
+									}
 								}
 							},
 						},
@@ -209,11 +238,11 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 			? `${t('desktop.appMenu.help')}${MACOS_HELP_MENU_TITLE_AUTODETECT_OPT_OUT}`
 			: t('desktop.appMenu.help'),
 		submenu: [
-			...(isMac ? [] : [checkForUpdatesItem(), {type: 'separator' as const}]),
+			...(isMac || !canCheckForUpdatesFromShell() ? [] : [checkForUpdatesItem(), {type: 'separator' as const}]),
 			{
 				label: t('desktop.appMenu.website'),
 				click: async () => {
-					await openExternalDeduped('https://fluxer.app');
+					await openExternalDeduped('https://fluxer.com');
 				},
 			},
 			{

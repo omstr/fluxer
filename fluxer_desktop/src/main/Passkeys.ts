@@ -5,6 +5,7 @@ import {createChildLogger} from '@electron/common/Logger';
 import {getDesktopLocalAppProtocol} from '@electron/main/LocalAppProtocol';
 import {httpOriginSource} from '@electron/main/LocalAppRuntimePlans';
 import {isLocalAppURL} from '@electron/main/LocalAppURL';
+import {webAuthnErrorName} from '@electron/main/PasskeyNativeErrors';
 import {isOfficialInstanceHost} from '@fluxer/instance_bootstrap/src/OfficialInstance';
 import type {
 	create as nativeCreateFn,
@@ -51,9 +52,12 @@ const convertDescriptorList = (
 		transports: descriptor.transports,
 	}));
 const convertRequestOptions = (options: PublicKeyCredentialRequestOptionsJSON): NativeRequestOptionsWithoutOrigin => ({
-	...options,
-	challenge: base64UrlToBuffer(options.challenge),
 	allowCredentials: convertDescriptorList(options.allowCredentials),
+	challenge: base64UrlToBuffer(options.challenge),
+	extensions: options.extensions,
+	rpId: options.rpId,
+	timeout: options.timeout,
+	userVerification: options.userVerification,
 });
 const convertCreationOptions = (
 	options: PublicKeyCredentialCreationOptionsJSON,
@@ -166,6 +170,26 @@ const requireOrigin = (origin: string | undefined): string => {
 	return origin;
 };
 
+const isRpIdAllowedForOrigin = (rpId: string, origin: string): boolean => {
+	const hostname = new URL(origin).hostname.toLowerCase();
+	const normalizedRpId = rpId.toLowerCase();
+	if (hostname === normalizedRpId) {
+		return true;
+	}
+	if (normalizedRpId.includes('.') && hostname.endsWith(`.${normalizedRpId}`)) {
+		return true;
+	}
+	return isOfficialInstanceHost(origin) && isOfficialInstanceHost(`https://${normalizedRpId}`);
+};
+
+const requireOriginForRpId = (origin: string | undefined, rpId: string | undefined): string => {
+	const ceremonyOrigin = requireOrigin(origin);
+	if (rpId && !isRpIdAllowedForOrigin(rpId, ceremonyOrigin)) {
+		throw new Error(`Relying party ID ${rpId} is not valid for origin ${ceremonyOrigin}`);
+	}
+	return ceremonyOrigin;
+};
+
 function loadFluxerWebAuthnAddon(): NativeWebAuthnAddon | null {
 	try {
 		const addon = requireModule('@fluxer/webauthn') as NativeWebAuthnAddon;
@@ -195,7 +219,7 @@ function createNativePasskeyProviderForAddon(addon: NativeWebAuthnAddon, include
 			const requestOptions = convertRequestOptions(options);
 			const credential = await addon.get({
 				...requestOptions,
-				origin: includeOrigin ? requireOrigin(context.origin) : '',
+				origin: includeOrigin ? requireOriginForRpId(context.origin, options.rpId) : '',
 				windowHandle: context.windowHandle,
 				pin: context.pin,
 			});
@@ -205,7 +229,7 @@ function createNativePasskeyProviderForAddon(addon: NativeWebAuthnAddon, include
 			const creationOptions = convertCreationOptions(options);
 			const credential = await addon.create({
 				...creationOptions,
-				origin: includeOrigin ? requireOrigin(context.origin) : '',
+				origin: includeOrigin ? requireOriginForRpId(context.origin, options.rp?.id) : '',
 				windowHandle: context.windowHandle,
 				pin: context.pin,
 			});
@@ -282,6 +306,18 @@ const eventCeremonyContext = (
 	pin: sanitizePin(requestContext),
 });
 
+async function withWebAuthnErrorName<T>(ceremony: () => Promise<T>): Promise<T> {
+	try {
+		return await ceremony();
+	} catch (error) {
+		const name = error instanceof Error ? webAuthnErrorName(error.message) : null;
+		if (name !== null) {
+			(error as Error).name = name;
+		}
+		throw error;
+	}
+}
+
 export function registerPasskeyHandlers(): void {
 	ipcMain.handle('passkey-is-supported', (): Promise<boolean> => {
 		return getPasskeyProvider().isSupported();
@@ -293,7 +329,9 @@ export function registerPasskeyHandlers(): void {
 			options: PublicKeyCredentialRequestOptionsJSON,
 			requestContext?: PasskeyRequestContext,
 		): Promise<AuthenticationResponseJSON> => {
-			return getPasskeyProvider().authenticate(options, eventCeremonyContext(event, requestContext));
+			return withWebAuthnErrorName(() =>
+				getPasskeyProvider().authenticate(options, eventCeremonyContext(event, requestContext)),
+			);
 		},
 	);
 	ipcMain.handle(
@@ -303,7 +341,9 @@ export function registerPasskeyHandlers(): void {
 			options: PublicKeyCredentialCreationOptionsJSON,
 			requestContext?: PasskeyRequestContext,
 		): Promise<RegistrationResponseJSON> => {
-			return getPasskeyProvider().register(options, eventCeremonyContext(event, requestContext));
+			return withWebAuthnErrorName(() =>
+				getPasskeyProvider().register(options, eventCeremonyContext(event, requestContext)),
+			);
 		},
 	);
 }

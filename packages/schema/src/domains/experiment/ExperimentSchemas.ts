@@ -5,10 +5,8 @@ import {
 	DomainMigrationAssignmentResponse,
 	INERT_DOMAIN_MIGRATION_ASSIGNMENT,
 } from '@fluxer/schema/src/domains/admin/DomainMigrationSchemas';
-import {
-	INERT_PLUTONIUM_PAGE_ASSIGNMENT,
-	PlutoniumPageAssignmentResponse,
-} from '@fluxer/schema/src/domains/admin/PlutoniumPageSchemas';
+import {GuildVisitsAssignmentResponse} from '@fluxer/schema/src/domains/admin/GuildVisitsSchemas';
+import {PlutoniumPageAssignmentResponse} from '@fluxer/schema/src/domains/admin/PlutoniumPageSchemas';
 import {INERT_VOICE_P2P_ASSIGNMENT, VoiceP2pAssignmentResponse} from '@fluxer/schema/src/domains/admin/VoiceP2pSchemas';
 import {z} from 'zod';
 
@@ -23,8 +21,14 @@ const experimentDeliveryFields = {
 		.number()
 		.int()
 		.min(EXPERIMENT_MIN_POLL_INTERVAL_SECONDS)
-		.max(EXPERIMENT_MAX_POLL_INTERVAL_SECONDS),
-	poll_jitter_percent: z.number().int().min(0).max(EXPERIMENT_MAX_POLL_JITTER_PERCENT),
+		.max(EXPERIMENT_MAX_POLL_INTERVAL_SECONDS)
+		.describe('Seconds between the checks where the apps ask which feature rollouts they are part of'),
+	poll_jitter_percent: z
+		.number()
+		.int()
+		.min(0)
+		.max(EXPERIMENT_MAX_POLL_JITTER_PERCENT)
+		.describe('Most that each app shifts a check earlier or later, as a percentage of the poll interval'),
 };
 
 export const ExperimentDeliveryConfigSchema = z.object({
@@ -35,8 +39,6 @@ export const ExperimentDeliveryConfigSchema = z.object({
 });
 
 export type ExperimentDeliveryConfig = z.infer<typeof ExperimentDeliveryConfigSchema>;
-
-export const DEFAULT_EXPERIMENT_DELIVERY_CONFIG: ExperimentDeliveryConfig = ExperimentDeliveryConfigSchema.parse({});
 
 export const ExperimentDeliveryConfigUpdateRequest = z.object(experimentDeliveryFields).partial();
 
@@ -51,6 +53,7 @@ const ExperimentAssignmentsSchema = z.object({
 	channel_threads: ChannelThreadsAssignmentResponse.optional(),
 	plutonium_page: PlutoniumPageAssignmentResponse.optional(),
 	voice_p2p: VoiceP2pAssignmentResponse.optional(),
+	guild_visits: GuildVisitsAssignmentResponse.optional(),
 });
 
 export const ExperimentAssignmentsResponse = z.object({
@@ -71,16 +74,6 @@ export function readDomainMigrationAssignment(
 	response: ExperimentAssignmentsResponse,
 ): DomainMigrationAssignmentResponse {
 	return response.assignments.domain_migration ?? INERT_DOMAIN_MIGRATION_ASSIGNMENT;
-}
-
-export function readChannelThreadsAssignment(
-	response: ExperimentAssignmentsResponse,
-): ChannelThreadsAssignmentResponse | null {
-	return response.assignments.channel_threads ?? null;
-}
-
-export function readPlutoniumPageAssignment(response: ExperimentAssignmentsResponse): PlutoniumPageAssignmentResponse {
-	return response.assignments.plutonium_page ?? INERT_PLUTONIUM_PAGE_ASSIGNMENT;
 }
 
 export function readVoiceP2pAssignment(response: ExperimentAssignmentsResponse): VoiceP2pAssignmentResponse {

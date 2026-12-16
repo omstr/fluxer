@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {signAttachmentUrl} from '@app/api/attachment/AttachmentUrls';
+import fs from 'node:fs';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import type {ReadableStream as NodeReadableStream} from 'node:stream/web';
+import {publicAttachmentUrl} from '@app/api/attachment/AttachmentPublicUrl';
 import {Config} from '@app/api/Config';
 import {
 	IMediaService,
 	MEDIA_PROXY_METADATA_REQUEST_VERSION,
-	type MediaProxyFrameRequest,
-	type MediaProxyFrameResponse,
 	type MediaProxyMetadataOptions,
 	type MediaProxyMetadataRequest,
 	type MediaProxyMetadataResponse,
 	type MediaProxyNsfwMode,
 	type MediaProxySniffResponse,
+	type MediaProxyStorageObject,
+	type MediaProxyStrippedObject,
 } from '@app/api/infrastructure/IMediaService';
 import {Logger} from '@app/api/Logger';
 import * as FetchUtils from '@app/api/utils/FetchUtils';
@@ -23,24 +27,37 @@ import {ms} from 'itty-time';
 
 type MediaProxyRequestBody =
 	| MediaProxyMetadataRequest
-	| MediaProxyFrameRequest
 	| {
 			type: 'upload';
 			upload_filename: string;
+	  }
+	| {
+			type: 's3';
+			bucket: string;
+			key: string;
+			content_type: string;
+	  }
+	| {
+			type: 'base64';
+			base64: string;
 	  };
 
 const MEDIA_PROXY_METADATA_MAX_BYTES = 256 * 1024;
 const MEDIA_PROXY_METADATA_WITH_BASE64_MAX_BYTES = 64 * 1024 * 1024;
 const MEDIA_PROXY_ERROR_MAX_BYTES = 16 * 1024;
-const MEDIA_PROXY_THUMBNAIL_MAX_BYTES = 8 * 1024 * 1024;
-const MEDIA_PROXY_FRAMES_MAX_BYTES = 512 * 1024;
 const MEDIA_PROXY_SNIFF_MAX_BYTES = 1024;
 const MEDIA_PROXY_REQUEST_TIMEOUT_MS = ms('30 seconds');
 const MEDIA_PROXY_SNIFF_TIMEOUT_MS = ms('2 seconds');
+const MEDIA_PROXY_STRIP_TIMEOUT_MS = ms('10 minutes') + ms('30 seconds');
+const MEDIA_PROXY_STRIPPED_IMAGE_MAX_BYTES = 64 * 1024 * 1024;
+const MEDIA_PROXY_AUDIO_DURATION_TIMEOUT_MS = ms('5 seconds');
+const MEDIA_PROXY_AUDIO_DURATION_MAX_BYTES = 1024;
+const MEDIA_PROXY_WIDTH_HEADER = 'x-fluxer-media-width';
+const MEDIA_PROXY_HEIGHT_HEADER = 'x-fluxer-media-height';
 const MEDIA_PROXY_BUFFERED_INPUT_MAX_BYTES = 500 * 1024 * 1024;
 const MEDIA_PROXY_SPOOLED_INPUT_BYTES_PER_SECOND = 16 * 1024 * 1024;
 
-export function metadataRequestTimeoutMs(sizeBytes: number | undefined): number {
+function metadataRequestTimeoutMs(sizeBytes: number | undefined): number {
 	if (sizeBytes === undefined || sizeBytes <= MEDIA_PROXY_BUFFERED_INPUT_MAX_BYTES) {
 		return MEDIA_PROXY_REQUEST_TIMEOUT_MS;
 	}
@@ -71,15 +88,22 @@ function isMediaProxyMetadataResponse(value: unknown): value is MediaProxyMetada
 	);
 }
 
-function isMediaProxyFrameResponse(value: unknown): value is MediaProxyFrameResponse {
-	if (!isJsonRecord(value) || !Array.isArray(value.frames)) return false;
-	return value.frames.every(
-		(frame) =>
-			isJsonRecord(frame) &&
-			typeof frame.timestamp === 'number' &&
-			typeof frame.mime_type === 'string' &&
-			typeof frame.base64 === 'string',
-	);
+function isMediaProxyAudioDurationResponse(value: unknown): value is {duration_seconds: number | null} {
+	return isJsonRecord(value) && (value.duration_seconds === null || typeof value.duration_seconds === 'number');
+}
+
+function positiveIntegerHeader(headers: Headers, name: string): number | undefined {
+	const value = Number(headers.get(name));
+	return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function strippedObjectFromHeaders(headers: Headers, fallbackContentType: string): MediaProxyStrippedObject {
+	const width = positiveIntegerHeader(headers, MEDIA_PROXY_WIDTH_HEADER);
+	const height = positiveIntegerHeader(headers, MEDIA_PROXY_HEIGHT_HEADER);
+	return {
+		contentType: headers.get('content-type') ?? fallbackContentType,
+		...(width && height ? {width, height} : {}),
+	};
 }
 
 function metadataResponseLimit(request: MediaProxyMetadataRequest): number {
@@ -164,7 +188,7 @@ export class MediaService extends IMediaService {
 
 	getExternalMediaProxyURL(url: string): string {
 		if (attachmentStorageKeyFromUrl(url, Config.endpoints.media) !== null) {
-			return signAttachmentUrl(url);
+			return publicAttachmentUrl(url);
 		}
 		let urlObj: URL;
 		try {
@@ -176,25 +200,6 @@ export class MediaService extends IMediaService {
 			return url;
 		}
 		return this.handleExternalURL(url);
-	}
-
-	async getThumbnail(uploadFilename: string): Promise<Buffer | null> {
-		const response = await this.makeRequest('/_thumbnail', {
-			type: 'upload',
-			upload_filename: uploadFilename,
-		});
-		if (!response) return null;
-		try {
-			const bytes = await FetchUtils.streamToBufferWithLimit(response.body, {
-				maxBytes: MEDIA_PROXY_THUMBNAIL_MAX_BYTES,
-				headers: response.headers,
-				description: 'Media proxy thumbnail response',
-			});
-			return Buffer.from(bytes);
-		} catch (error) {
-			Logger.error({error, uploadFilename}, 'Failed to parse media proxy thumbnail response');
-			return null;
-		}
 	}
 
 	async sniffUpload(uploadFilename: string): Promise<MediaProxySniffResponse | null> {
@@ -225,21 +230,66 @@ export class MediaService extends IMediaService {
 		}
 	}
 
-	async extractFrames(request: MediaProxyFrameRequest): Promise<MediaProxyFrameResponse> {
-		const response = await this.makeRequest('/_frames', request);
-		if (!response) {
-			throw new Error('Unable to extract frames: no response from media proxy');
+	async stripObjectMetadata(
+		source: MediaProxyStorageObject,
+		contentType: string,
+		outputPath: string,
+	): Promise<MediaProxyStrippedObject | null> {
+		const response = await this.makeRequest(
+			'/_strip',
+			{type: 's3', bucket: source.bucket, key: source.key, content_type: contentType},
+			MEDIA_PROXY_STRIP_TIMEOUT_MS,
+		);
+		if (!response?.body) return null;
+		try {
+			await pipeline(
+				Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>),
+				fs.createWriteStream(outputPath),
+			);
+			return strippedObjectFromHeaders(response.headers, contentType);
+		} catch (error) {
+			Logger.error({error, bucket: source.bucket, key: source.key}, 'Failed to read media proxy strip response');
+			return null;
 		}
-		const responseText = await FetchUtils.streamToStringWithLimit(response.body, {
-			maxBytes: MEDIA_PROXY_FRAMES_MAX_BYTES,
-			headers: response.headers,
-			description: 'Media proxy frames response',
-		});
-		const data = parseJsonWithGuard(responseText, isMediaProxyFrameResponse);
-		if (!data) {
-			throw new Error('Unable to extract frames: invalid response from media proxy');
+	}
+
+	async stripImageMetadata(image: Uint8Array): Promise<Uint8Array | null> {
+		const response = await this.makeRequest(
+			'/_strip',
+			{type: 'base64', base64: Buffer.from(image).toString('base64')},
+			MEDIA_PROXY_REQUEST_TIMEOUT_MS,
+		);
+		if (!response) return null;
+		try {
+			return await FetchUtils.streamToBufferWithLimit(response.body, {
+				maxBytes: MEDIA_PROXY_STRIPPED_IMAGE_MAX_BYTES,
+				headers: response.headers,
+				description: 'Media proxy strip response',
+			});
+		} catch (error) {
+			Logger.error({error}, 'Failed to read media proxy strip response');
+			return null;
 		}
-		return data;
+	}
+
+	async getAudioDurationSeconds(base64: string): Promise<number | null> {
+		const response = await this.makeRequest(
+			'/_audio_duration',
+			{type: 'base64', base64},
+			MEDIA_PROXY_AUDIO_DURATION_TIMEOUT_MS,
+		);
+		if (!response) return null;
+		try {
+			const responseText = await FetchUtils.streamToStringWithLimit(response.body, {
+				maxBytes: MEDIA_PROXY_AUDIO_DURATION_MAX_BYTES,
+				headers: response.headers,
+				description: 'Media proxy audio duration response',
+			});
+			return parseJsonWithGuard(responseText, isMediaProxyAudioDurationResponse)?.duration_seconds ?? null;
+		} catch (error) {
+			Logger.error({error}, 'Failed to read media proxy audio duration response');
+			return null;
+		}
 	}
 
 	private async makeRequest(

@@ -34,7 +34,6 @@ import type {GuildRoleUpdateBulkPayload} from '@app/features/guild/events/GuildR
 import type {GuildStickersUpdatePayload} from '@app/features/guild/events/GuildStickersUpdate';
 import type {PassiveUpdatesPayload} from '@app/features/guild/events/PassiveUpdates';
 import type {MessageAckPayload} from '@app/features/messaging/events/MessageAck';
-import type {PresenceUpdateBulkPayload} from '@app/features/presence/events/PresenceUpdateBulk';
 import type {RelationshipWire} from '@app/features/relationship/models/Relationship';
 import type {AuthSessionChangePayload} from '@app/features/user/events/AuthSessionChange';
 import type {UserNoteUpdatePayload} from '@app/features/user/events/UserNoteUpdate';
@@ -78,11 +77,11 @@ export interface SnapshotVoiceStateUpdatePayload extends Omit<VoiceState, 'guild
 	readonly connection_id?: string;
 }
 
-export interface SnapshotRelationshipRemovePayload {
+interface SnapshotRelationshipRemovePayload {
 	readonly id: string;
 }
 
-export interface SnapshotDispatchDataMap {
+interface SnapshotDispatchDataMap {
 	readonly GUILD_CREATE: GuildReadyData;
 	readonly GUILD_SYNC: GuildReadyData;
 	readonly GUILD_UPDATE: WireGuild;
@@ -121,7 +120,6 @@ export interface SnapshotDispatchDataMap {
 	readonly RELATIONSHIP_REMOVE: SnapshotRelationshipRemovePayload;
 	readonly USER_UPDATE: UserUpdatePayload;
 	readonly PRESENCE_UPDATE: PresenceRecord;
-	readonly PRESENCE_UPDATE_BULK: PresenceUpdateBulkPayload;
 	readonly FAVORITE_MEME_CREATE: FavoriteMemeWire;
 	readonly FAVORITE_MEME_UPDATE: FavoriteMemeWire;
 	readonly FAVORITE_MEME_DELETE: FavoriteMemeDeletePayload;
@@ -134,7 +132,7 @@ export interface SnapshotDispatchDataMap {
 	readonly THREAD_MEMBERS_UPDATE: SnapshotThreadMembersUpdatePayload;
 }
 
-export const SnapshotDispatchEvent = Object.freeze({
+const SnapshotDispatchEvent = Object.freeze({
 	GUILD_CREATE: 'GUILD_CREATE',
 	GUILD_SYNC: 'GUILD_SYNC',
 	GUILD_UPDATE: 'GUILD_UPDATE',
@@ -173,7 +171,6 @@ export const SnapshotDispatchEvent = Object.freeze({
 	RELATIONSHIP_REMOVE: 'RELATIONSHIP_REMOVE',
 	USER_UPDATE: 'USER_UPDATE',
 	PRESENCE_UPDATE: 'PRESENCE_UPDATE',
-	PRESENCE_UPDATE_BULK: 'PRESENCE_UPDATE_BULK',
 	FAVORITE_MEME_CREATE: 'FAVORITE_MEME_CREATE',
 	FAVORITE_MEME_UPDATE: 'FAVORITE_MEME_UPDATE',
 	FAVORITE_MEME_DELETE: 'FAVORITE_MEME_DELETE',
@@ -186,7 +183,7 @@ export const SnapshotDispatchEvent = Object.freeze({
 	THREAD_MEMBERS_UPDATE: 'THREAD_MEMBERS_UPDATE',
 } as const);
 
-export type SnapshotDispatchType = (typeof SnapshotDispatchEvent)[keyof typeof SnapshotDispatchEvent];
+type SnapshotDispatchType = (typeof SnapshotDispatchEvent)[keyof typeof SnapshotDispatchEvent];
 
 export type SnapshotDispatch = {
 	readonly [Type in SnapshotDispatchType]: {
@@ -204,7 +201,7 @@ const SNAPSHOT_ARRAY_DISPATCH_TYPES: ReadonlySet<SnapshotDispatchType> = new Set
 	'WEBAUTHN_CREDENTIALS_UPDATE',
 ]);
 
-export function isSnapshotDispatchType(type: string): type is SnapshotDispatchType {
+function isSnapshotDispatchType(type: string): type is SnapshotDispatchType {
 	return SNAPSHOT_DISPATCH_TYPES.has(type);
 }
 

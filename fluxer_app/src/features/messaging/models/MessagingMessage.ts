@@ -49,6 +49,13 @@ function transformMessageCall(call?: MessageCall | null): TransformedMessageCall
 	return null;
 }
 
+function wireMessageCall(call: TransformedMessageCall | null): MessageCall | null {
+	if (call === null) {
+		return null;
+	}
+	return {participants: call.participants, ended_timestamp: call.endedTimestamp?.toISOString() ?? null};
+}
+
 let embedIdCounter = 0;
 
 const generateEmbedId = (): string => {
@@ -304,7 +311,7 @@ export class Message {
 
 	withUpdates(updates: Partial<WireMessage>): Message {
 		if ('reactions' in updates) {
-			MessageReactions.replaceMessageReactions(this.id, updates.reactions ?? []);
+			MessageReactions.hydrateMessageReactions(this.id, updates.reactions ?? []);
 		}
 		return new Message(
 			{
@@ -342,32 +349,11 @@ export class Message {
 		);
 	}
 
-	withReaction(emoji: ReactionEmoji, add = true, me = false): Message {
-		const existing = this.getReaction(emoji);
-		let newReactions: Array<MessageReaction>;
-		if (add) {
-			if (!existing) {
-				newReactions = [...this.reactions, {emoji, count: 1, me: me ? true : undefined}];
-			} else if (me && existing.me) {
-				return this;
-			} else {
-				newReactions = this.reactions.map((r) =>
-					emojiEquals(r.emoji, emoji) ? {...r, count: r.count + 1, me: me || r.me ? true : undefined} : r,
-				);
-			}
-		} else {
-			if (!existing) return this;
-			if (me && !existing.me) return this;
-			const nextCount = Math.max(0, existing.count - 1);
-			if (nextCount === 0) {
-				newReactions = this.reactions.filter((r) => !emojiEquals(r.emoji, emoji));
-			} else {
-				newReactions = this.reactions.map((r) =>
-					emojiEquals(r.emoji, emoji) ? {...r, count: nextCount, me: me ? undefined : r.me} : r,
-				);
-			}
-		}
-		return this.withUpdates({reactions: newReactions});
+	withoutReferencedMessage(): Message {
+		return new Message(
+			{...this.toJSON(), referenced_message: null},
+			{skipUserCache: true, instanceId: this.instanceId, skipReactionHydration: true},
+		);
 	}
 
 	withoutReactionEmoji(emoji: ReactionEmoji): Message {
@@ -537,6 +523,14 @@ export class Message {
 			blocked: this.blocked,
 			_allowedMentions: this._allowedMentions,
 			_favoriteMemeId: this._favoriteMemeId,
+		};
+	}
+
+	toBootStateJSON(): WireMessage {
+		return {
+			...this.toJSON(),
+			referenced_message: this.referencedMessage?.toBootStateJSON(),
+			call: wireMessageCall(this.call),
 		};
 	}
 }

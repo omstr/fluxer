@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import crypto from 'node:crypto';
-import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {Config} from '@app/api/Config';
+import {hashFileSha256} from '@app/api/infrastructure/StorageObjectHelpers';
 import {Logger} from '@app/api/Logger';
 import type {ICacheService} from '@pkgs/cache/src/ICacheService';
 import type {IVirusScanService} from '@pkgs/virus_scan/src/IVirusScanService';
@@ -29,25 +28,9 @@ export class VirusScanService implements IVirusScanService {
 
 	constructor(private cacheService: ICacheService) {}
 
-	async initialize(): Promise<void> {}
-
 	async scanFile(filePath: string): Promise<VirusScanResult> {
-		const hash = crypto.createHash('sha256');
-		const stream = createReadStream(filePath, {highWaterMark: 1024 * 1024});
-		try {
-			for await (const chunk of stream) {
-				hash.update(chunk as Buffer);
-			}
-		} catch (error) {
-			stream.destroy();
-			throw error;
-		}
-		return this.scan(hash.digest('hex'), path.basename(filePath), () => this.provider.scanFile(filePath));
-	}
-
-	async scanBuffer(buffer: Buffer, filename: string): Promise<VirusScanResult> {
-		const fileHash = crypto.createHash('sha256').update(buffer).digest('hex');
-		return this.scan(fileHash, filename, () => this.provider.scanBuffer(buffer));
+		const fileHash = await hashFileSha256(filePath);
+		return this.scan(fileHash, path.basename(filePath), () => this.provider.scanFile(filePath));
 	}
 
 	private async scan(
@@ -59,6 +42,7 @@ export class VirusScanService implements IVirusScanService {
 		if ((await this.cacheService.get(cacheKey)) != null) {
 			return {isClean: false, threat: 'Cached virus signature', fileHash};
 		}
+		let threat: string;
 		try {
 			const scanResult = await run();
 			if (scanResult.isClean) {
@@ -67,8 +51,7 @@ export class VirusScanService implements IVirusScanService {
 			if (!scanResult.threat) {
 				throw new Error('Virus scan provider returned infected status without threat name');
 			}
-			await this.cacheService.set(cacheKey, 'true', seconds('7 days'));
-			return {isClean: false, threat: scanResult.threat, fileHash};
+			threat = scanResult.threat;
 		} catch (error) {
 			Logger.error({error: describeError(error), filename, fileHash}, 'Virus scan failed');
 			if (this.failOpen) {
@@ -76,5 +59,11 @@ export class VirusScanService implements IVirusScanService {
 			}
 			throw new Error(`Virus scan failed: ${describeError(error)}`);
 		}
+		try {
+			await this.cacheService.set(cacheKey, 'true', seconds('7 days'));
+		} catch (error) {
+			Logger.warn({error: describeError(error), filename, fileHash}, 'Failed to cache virus scan result');
+		}
+		return {isClean: false, threat, fileHash};
 	}
 }

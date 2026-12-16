@@ -64,17 +64,18 @@
 			"version": "1.1.0",
 			"sha256": "9254327ce690b6f63a5bb605225479b5c4050b5bb413b922ebbc255913e62ee8"
 		},
+		"noto-sans-bengali": {
+			"type": "github-release",
+			"repo": "notofonts/bengali",
+			"tag": "NotoSansBengali-v3.011",
+			"asset": "NotoSansBengali-v3.011.zip",
+			"sha256": "2aca24bf71665e66c32e14862ee58857dd8b8b07b6321ec7c96f3121ad6683b1"
+		},
 		"plex-sans-hebrew": {
 			"type": "npm",
 			"package": "@ibm/plex-sans-hebrew",
 			"version": "1.1.0",
 			"sha256": "24e908ea7d251be77a09c0773e0579dcc7327ff7f758b69df9f08cb0ae9f1054"
-		},
-		"plex-sans-thai": {
-			"type": "npm",
-			"package": "@ibm/plex-sans-thai",
-			"version": "1.1.0",
-			"sha256": "9ddc70a54f7992646989fbc981f0bfeca32b3adceaa9bdf425ece7f0fbfd6565"
 		},
 		"plex-sans-thai-looped": {
 			"type": "npm",
@@ -1561,6 +1562,224 @@
 				}
 			}
 		},
+		"FluxerSansBengali": {
+			"mode": "rebuild",
+			"source": "noto-sans-bengali",
+			"srcSubdir": "NotoSansBengali/hinted/ttf",
+			"cssFamily": "Fluxer Sans Bengali",
+			"stylesheet": "css/script-bengali.css",
+			"latinCore": false,
+			"gasp": {
+				"8": 10,
+				"65535": 15
+			},
+			"codepoints": 134,
+			"faces": {
+				"Thin": {
+					"sourceFile": "NotoSansBengali-Thin.woff2",
+					"sourceSha256": "33faee3b5fcb9b1e77b5d65a2a202a5b571ec9d31834a9b809c3c313e47e56d7",
+					"hinting": {
+						"fpgm": 3596,
+						"prep": 178,
+						"cvt ": 66
+					},
+					"metrics": {
+						"head.unitsPerEm": 1000,
+						"head.macStyle": 0,
+						"hhea.ascender": 917,
+						"hhea.descender": -408,
+						"hhea.lineGap": 0,
+						"hhea.caretSlopeRise": 1000,
+						"hhea.caretSlopeRun": 0,
+						"OS/2.sTypoAscender": 917,
+						"OS/2.sTypoDescender": -408,
+						"OS/2.sTypoLineGap": 0,
+						"OS/2.usWinAscent": 995,
+						"OS/2.usWinDescent": 408,
+						"OS/2.sxHeight": 536,
+						"OS/2.sCapHeight": 622,
+						"OS/2.usWeightClass": 100,
+						"OS/2.fsSelection": 448
+					},
+					"files": 1,
+					"codepoints": 134
+				},
+				"ExtraLight": {
+					"sourceFile": "NotoSansBengali-ExtraLight.woff2",
+					"sourceSha256": "89d9a6050c4ab3c252917065919f67e84d3777956d0e43da41b015c32a9aa40e",
+					"hinting": {
+						"fpgm": 3596,
+						"prep": 178,
+						"cvt ": 66
+					},
+					"metrics": {
+						"head.unitsPerEm": 1000,
+						"head.macStyle": 0,
+						"hhea.ascender": 917,
+						"hhea.descender": -408,
+						"hhea.lineGap": 0,
+						"hhea.caretSlopeRise": 1000,
+						"hhea.caretSlopeRun": 0,
+						"OS/2.sTypoAscender": 917,
+						"OS/2.sTypoDescender": -408,
+						"OS/2.sTypoLineGap": 0,
+						"OS/2.usWinAscent": 995,
+						"OS/2.usWinDescent": 408,
+						"OS/2.sxHeight": 536,
+						"OS/2.sCapHeight": 622,
+						"OS/2.usWeightClass": 200,
+						"OS/2.fsSelection": 448
+					},
+					"files": 1,
+					"codepoints": 134
+				},
+				"Light": {
+					"sourceFile": "NotoSansBengali-Light.woff2",
+					"sourceSha256": "f9a13c0a874df2c8a4feca6ccac135e8e54d20d11e4e90714ad4c568984beb38",
+					"hinting": {
+						"fpgm": 3596,
+						"prep": 178,
+						"cvt ": 66
+					},
+					"metrics": {
+						"head.unitsPerEm": 1000,
+						"head.macStyle": 0,
+						"hhea.ascender": 917,
+						"hhea.descender": -408,
+						"hhea.lineGap": 0,
+						"hhea.caretSlopeRise": 1000,
+						"hhea.caretSlopeRun": 0,
+						"OS/2.sTypoAscender": 917,
+						"OS/2.sTypoDescender": -408,
+						"OS/2.sTypoLineGap": 0,
+						"OS/2.usWinAscent": 995,
+						"OS/2.usWinDescent": 408,
+						"OS/2.sxHeight": 536,
+						"OS/2.sCapHeight": 622,
+						"OS/2.usWeightClass": 300,
+						"OS/2.fsSelection": 448
+					},
+					"files": 1,
+					"codepoints": 134
+				},
+				"Regular": {
+					"sourceFile": "NotoSansBengali-Regular.woff2",
+					"sourceSha256": "63e4f73c5b90359edc8ce6f3f6b2f05c5416d44156e80ab6216f851181c56e78",
+					"hinting": {
+						"fpgm": 3596,
+						"prep": 178,
+						"cvt ": 66
+					},
+					"metrics": {
+						"head.unitsPerEm": 1000,
+						"head.macStyle": 0,
+						"hhea.ascender": 917,
+						"hhea.descender": -408,
+						"hhea.lineGap": 0,
+						"hhea.caretSlopeRise": 1000,
+						"hhea.caretSlopeRun": 0,
+						"OS/2.sTypoAscender": 917,
+						"OS/2.sTypoDescender": -408,
+						"OS/2.sTypoLineGap": 0,
+						"OS/2.usWinAscent": 995,
+						"OS/2.usWinDescent": 408,
+						"OS/2.sxHeight": 536,
+						"OS/2.sCapHeight": 622,
+						"OS/2.usWeightClass": 400,
+						"OS/2.fsSelection": 448
+					},
+					"files": 1,
+					"codepoints": 134
+				},
+				"Medium": {
+					"sourceFile": "NotoSansBengali-Medium.woff2",
+					"sourceSha256": "1677c40b2fd8c3d9c1d563034f432a43be3cab98da768b725d4e25f9a4cf6257",
+					"hinting": {
+						"fpgm": 3596,
+						"prep": 178,
+						"cvt ": 66
+					},
+					"metrics": {
+						"head.unitsPerEm": 1000,
+						"head.macStyle": 0,
+						"hhea.ascender": 917,
+						"hhea.descender": -408,
+						"hhea.lineGap": 0,
+						"hhea.caretSlopeRise": 1000,
+						"hhea.caretSlopeRun": 0,
+						"OS/2.sTypoAscender": 917,
+						"OS/2.sTypoDescender": -408,
+						"OS/2.sTypoLineGap": 0,
+						"OS/2.usWinAscent": 995,
+						"OS/2.usWinDescent": 408,
+						"OS/2.sxHeight": 536,
+						"OS/2.sCapHeight": 622,
+						"OS/2.usWeightClass": 500,
+						"OS/2.fsSelection": 448
+					},
+					"files": 1,
+					"codepoints": 134
+				},
+				"SemiBold": {
+					"sourceFile": "NotoSansBengali-SemiBold.woff2",
+					"sourceSha256": "3bbd716ae13e2f1a645da09ca5557a9b95b11cb762b41e3da81f8fd275c03622",
+					"hinting": {
+						"fpgm": 3596,
+						"prep": 178,
+						"cvt ": 66
+					},
+					"metrics": {
+						"head.unitsPerEm": 1000,
+						"head.macStyle": 0,
+						"hhea.ascender": 917,
+						"hhea.descender": -408,
+						"hhea.lineGap": 0,
+						"hhea.caretSlopeRise": 1000,
+						"hhea.caretSlopeRun": 0,
+						"OS/2.sTypoAscender": 917,
+						"OS/2.sTypoDescender": -408,
+						"OS/2.sTypoLineGap": 0,
+						"OS/2.usWinAscent": 995,
+						"OS/2.usWinDescent": 408,
+						"OS/2.sxHeight": 536,
+						"OS/2.sCapHeight": 622,
+						"OS/2.usWeightClass": 600,
+						"OS/2.fsSelection": 448
+					},
+					"files": 1,
+					"codepoints": 134
+				},
+				"Bold": {
+					"sourceFile": "NotoSansBengali-Bold.woff2",
+					"sourceSha256": "06426acf1b9be102950d944fb6e46480bce9bfabe9e51fd5ee03a5b14ef2681e",
+					"hinting": {
+						"fpgm": 3596,
+						"prep": 178,
+						"cvt ": 66
+					},
+					"metrics": {
+						"head.unitsPerEm": 1000,
+						"head.macStyle": 1,
+						"hhea.ascender": 917,
+						"hhea.descender": -408,
+						"hhea.lineGap": 0,
+						"hhea.caretSlopeRise": 1000,
+						"hhea.caretSlopeRun": 0,
+						"OS/2.sTypoAscender": 917,
+						"OS/2.sTypoDescender": -408,
+						"OS/2.sTypoLineGap": 0,
+						"OS/2.usWinAscent": 995,
+						"OS/2.usWinDescent": 408,
+						"OS/2.sxHeight": 536,
+						"OS/2.sCapHeight": 622,
+						"OS/2.usWeightClass": 700,
+						"OS/2.fsSelection": 416
+					},
+					"files": 1,
+					"codepoints": 134
+				}
+			}
+		},
 		"FluxerSansHebrew": {
 			"mode": "rebuild",
 			"source": "plex-sans-hebrew",
@@ -1805,253 +2024,6 @@
 					},
 					"files": 1,
 					"codepoints": 437
-				}
-			}
-		},
-		"FluxerSansThai": {
-			"mode": "rebuild",
-			"source": "plex-sans-thai",
-			"srcSubdir": "fonts/complete/woff2",
-			"cssFamily": "Fluxer Sans Thai",
-			"stylesheet": "css/script-thai.css",
-			"latinCore": false,
-			"gasp": {
-				"8": 10,
-				"65535": 15
-			},
-			"codepoints": 451,
-			"faces": {
-				"Thin": {
-					"sourceFile": "IBMPlexSansThai-Thin.woff2",
-					"sourceSha256": "9bbe3c3f11812e6544f435403ae0c21a9c092454f37cba36b94b56f2b1502c27",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 610,
-						"cvt ": 74
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 0,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 506,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 100,
-						"OS/2.fsSelection": 256
-					},
-					"files": 1,
-					"codepoints": 451
-				},
-				"ExtraLight": {
-					"sourceFile": "IBMPlexSansThai-ExtraLight.woff2",
-					"sourceSha256": "d553a18e78e826ac9d79580ef67750269d44da355760f1c73d27af430b97cd79",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 610,
-						"cvt ": 78
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 0,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 508,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 200,
-						"OS/2.fsSelection": 256
-					},
-					"files": 1,
-					"codepoints": 451
-				},
-				"Light": {
-					"sourceFile": "IBMPlexSansThai-Light.woff2",
-					"sourceSha256": "0353228819543acef0debab28a41b67bead7a3d0b9e6dca038e3e8fa53c0daa7",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 594,
-						"cvt ": 78
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 0,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 512,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 300,
-						"OS/2.fsSelection": 256
-					},
-					"files": 1,
-					"codepoints": 451
-				},
-				"Regular": {
-					"sourceFile": "IBMPlexSansThai-Regular.woff2",
-					"sourceSha256": "0350508969dad82ffd2b7608d8299454bf19ec54e464a16a66e5a9733e83654d",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 492,
-						"cvt ": 80
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 0,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 516,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 400,
-						"OS/2.fsSelection": 320
-					},
-					"files": 1,
-					"codepoints": 451
-				},
-				"Text": {
-					"sourceFile": "IBMPlexSansThai-Text.woff2",
-					"sourceSha256": "deb6005a9eeddc81faea5849a5d1be85d545c3984621e15aaaf5dfb033f3f55c",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 458,
-						"cvt ": 74
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 0,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 518,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 450,
-						"OS/2.fsSelection": 256
-					},
-					"files": 1,
-					"codepoints": 451
-				},
-				"Medium": {
-					"sourceFile": "IBMPlexSansThai-Medium.woff2",
-					"sourceSha256": "8249537de3768f46ce7b04e9e832c47f3ffa84900bdac2b18968d431d8814c61",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 482,
-						"cvt ": 74
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 0,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 520,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 500,
-						"OS/2.fsSelection": 256
-					},
-					"files": 1,
-					"codepoints": 451
-				},
-				"SemiBold": {
-					"sourceFile": "IBMPlexSansThai-SemiBold.woff2",
-					"sourceSha256": "83f9d86c099e0006077854cac1cf6f9d3177fb0c4f356254a7d56d047c097e52",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 484,
-						"cvt ": 72
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 0,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 522,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 600,
-						"OS/2.fsSelection": 256
-					},
-					"files": 1,
-					"codepoints": 451
-				},
-				"Bold": {
-					"sourceFile": "IBMPlexSansThai-Bold.woff2",
-					"sourceSha256": "c65640f017e19c668aa927ec7e539d4306a8c77fec717ea979b12a1bb1c40121",
-					"hinting": {
-						"fpgm": 371,
-						"prep": 574,
-						"cvt ": 74
-					},
-					"metrics": {
-						"head.unitsPerEm": 1000,
-						"head.macStyle": 1,
-						"hhea.ascender": 1116,
-						"hhea.descender": -534,
-						"hhea.lineGap": 0,
-						"hhea.caretSlopeRise": 1,
-						"hhea.caretSlopeRun": 0,
-						"OS/2.sTypoAscender": 780,
-						"OS/2.sTypoDescender": -220,
-						"OS/2.sTypoLineGap": 650,
-						"OS/2.usWinAscent": 1116,
-						"OS/2.usWinDescent": 534,
-						"OS/2.sxHeight": 525,
-						"OS/2.sCapHeight": 698,
-						"OS/2.usWeightClass": 700,
-						"OS/2.fsSelection": 288
-					},
-					"files": 1,
-					"codepoints": 451
 				}
 			}
 		},
@@ -3497,12 +3469,16 @@
 			"bytes": 3023
 		},
 		"css/locale-fallbacks.css": {
-			"sha256": "c81f498b8b5a27a3e15a56c8ec2b0cd3892094b2337d85a5c2e3af87d437c114",
-			"bytes": 3133
+			"sha256": "242f867c04718487e30d60bb1b92a7411f6b29e1ded786274f89af82ceeafd6a",
+			"bytes": 3715
 		},
 		"css/script-arabic.css": {
 			"sha256": "13fb70d818f3daee7376327bfa229225d19e618d2811235c90a16501fb672aa0",
 			"bytes": 15974
+		},
+		"css/script-bengali.css": {
+			"sha256": "3815e405508e610b1ea76da9b3f22366d13537f206e2c8dcbeb37ab6d6ab9c80",
+			"bytes": 4691
 		},
 		"css/script-devanagari.css": {
 			"sha256": "e2714b5e3a2b117d1282ecd00efb06f290cc6d7677e718f02ca7f23b87e494f5",
@@ -3532,17 +3508,13 @@
 			"sha256": "bfb106e6cd9474e2f482c3bb0ec3e2a78cacebc38f766f8c1a8f0a2ef42a0038",
 			"bytes": 8662
 		},
-		"css/script-thai.css": {
-			"sha256": "0b3a1a7176e318aa8d13f28e6154bcdd6930509278c8fa1be4841613c2dee7b9",
-			"bytes": 8510
-		},
 		"css/variables.css": {
-			"sha256": "8fe0dd78ec093d7a8dd4c55bb320e887f14bf33279b4d30e5106a9d26830f1a3",
-			"bytes": 486
+			"sha256": "256ddac2a38aeb05a1daba569e04c54e01fda7d4c4f8685224aa5687a1bd7c37",
+			"bytes": 509
 		},
 		"manifest.json": {
-			"sha256": "da980d123e88665fa0e87c0d5693b527293ee4d6738711fbf4035f9888d09ab5",
-			"bytes": 1210587
+			"sha256": "d8d06c96437580a90fb4edc36098b444d18c179eb950b72e40763291cfcc4748",
+			"bytes": 1206811
 		}
 	},
 	"files": {
@@ -3738,6 +3710,34 @@
 			"sha256": "e5c337bf1073fcda561dfe8e211bf47da5586097dac9bc6718c6b777d25ffdcd",
 			"bytes": 100692
 		},
+		"files/FluxerSansBengali/FluxerSansBengali-Thin.woff2": {
+			"sha256": "e097751721779c8fc48678a495c15b44eaf67d9389ce08dfb6aa8583fe57d637",
+			"bytes": 56524
+		},
+		"files/FluxerSansBengali/FluxerSansBengali-ExtraLight.woff2": {
+			"sha256": "6c7cdea404ad4693bc1cbec4baf7028c395ef0cac95d90a457dd424653a30fd8",
+			"bytes": 58428
+		},
+		"files/FluxerSansBengali/FluxerSansBengali-Light.woff2": {
+			"sha256": "5002e934d4867b30b8994a79c23cb02fba6f85f2f3ec555f7528a0a05f52363c",
+			"bytes": 58436
+		},
+		"files/FluxerSansBengali/FluxerSansBengali-Regular.woff2": {
+			"sha256": "7b1ad9dd0b3c6175146a9aab2e42883cccdcc50d9f4556d43596e3ce26cbd971",
+			"bytes": 56920
+		},
+		"files/FluxerSansBengali/FluxerSansBengali-Medium.woff2": {
+			"sha256": "cdd598f5da46ebde891b4347c3225609dfcc6dc8f4e6ecd2d0cfc58b0c087057",
+			"bytes": 59952
+		},
+		"files/FluxerSansBengali/FluxerSansBengali-SemiBold.woff2": {
+			"sha256": "a8d53aec031232bf570b837aab5c18bf625414db2dfe44cf7adccd2dd5f228b4",
+			"bytes": 60184
+		},
+		"files/FluxerSansBengali/FluxerSansBengali-Bold.woff2": {
+			"sha256": "e4dffae9696da0eee541fdb98974a4fdf7e6966324397823b3754ba4a69c4ce6",
+			"bytes": 59844
+		},
 		"files/FluxerSansHebrew/FluxerSansHebrew-Thin.woff2": {
 			"sha256": "3ca4457b9336ab95ea298244dc951d9e359f769713bff15eccd51dbfa3bd0dd5",
 			"bytes": 34168
@@ -3769,38 +3769,6 @@
 		"files/FluxerSansHebrew/FluxerSansHebrew-Bold.woff2": {
 			"sha256": "afb3c756aaa1fb27aa892b8be4e499768d6c3924304629a1a57e755dcf850c2b",
 			"bytes": 33804
-		},
-		"files/FluxerSansThai/FluxerSansThai-Thin.woff2": {
-			"sha256": "897e4e26a160691756c7fc3451118b1d193ce7536d08f077c5ece74af0ecc07f",
-			"bytes": 40916
-		},
-		"files/FluxerSansThai/FluxerSansThai-ExtraLight.woff2": {
-			"sha256": "5406635cf4836882b2924a163d643461cf7db3dec9e00e6b9de8855efece66f4",
-			"bytes": 42184
-		},
-		"files/FluxerSansThai/FluxerSansThai-Light.woff2": {
-			"sha256": "5038d59185a52ab56f37fda94cc2583d00b25b3a37844c13f894162edf48d58f",
-			"bytes": 41652
-		},
-		"files/FluxerSansThai/FluxerSansThai-Regular.woff2": {
-			"sha256": "6f31db3a1dd40bd884711603409d6c3292a0e646a5d2c0548fbae434412764c5",
-			"bytes": 39840
-		},
-		"files/FluxerSansThai/FluxerSansThai-Text.woff2": {
-			"sha256": "9c3b734c0a6c713fa3d8d643da38fc9908e88ccf6eeb9ee552420ddd19b99be5",
-			"bytes": 41008
-		},
-		"files/FluxerSansThai/FluxerSansThai-Medium.woff2": {
-			"sha256": "6bf065f633743675b1563097243f926ee84bfa91173c6971d59b85960aaede6d",
-			"bytes": 41068
-		},
-		"files/FluxerSansThai/FluxerSansThai-SemiBold.woff2": {
-			"sha256": "a7daaf5d6fb58b12e081d0cdb30115d3db0cb4e2a7a68998a7fac83f3644f7d8",
-			"bytes": 41416
-		},
-		"files/FluxerSansThai/FluxerSansThai-Bold.woff2": {
-			"sha256": "a4f18fa77a2dea9e52c0f63ee801ea5a6545596bc15e84908f938e6190f9c6b9",
-			"bytes": 40300
 		},
 		"files/FluxerSansThaiLooped/FluxerSansThaiLooped-Thin.woff2": {
 			"sha256": "5b3ed57fd06bb438dd9a5a2b42a898a3e4f966455737d25e136058f052402d54",

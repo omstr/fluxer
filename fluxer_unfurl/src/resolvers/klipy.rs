@@ -2,17 +2,17 @@
 
 use super::{ResolveContext, Resolver, ResolverResult};
 use crate::http_fetch;
-use crate::media_proxy::{MediaMetadata, embed_media_flags};
 use crate::types::{EmbedMedia, EmbedProvider, MessageEmbed};
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use url::Url;
 
-const KLIPY_API_V1_BASE_URL: &str = "https://api.klipy.com/api/v1";
 const CURATED_PROVIDER_NSFW_MODE: &str = "allow";
 const KLIPY_API_MAX_BYTES: usize = 512 * 1024;
 const KLIPY_API_TIMEOUT: Duration = Duration::from_secs(10);
+const KLIPY_API_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+const KLIPY_API_RETRY_BUDGET: Duration = Duration::from_secs(6);
 const KLIPY_SIZE_PREFERENCE: &[&str] = &["hd", "md", "sm", "xs"];
 const KLIPY_THUMBNAIL_FORMATS: &[&str] = &["webp", "gif"];
 const KLIPY_VIDEO_FORMATS: &[&str] = &["webm", "mp4"];
@@ -38,8 +38,9 @@ impl Resolver for KlipyResolver {
     }
 
     fn transform_url(&self, url: &Url) -> Option<Url> {
-        let (kind, slug) = klipy_path(url)?;
-        let resource = klipy_resource(&kind);
+        let path = fluxer_common::klipy::parse_share_path(url)?;
+        let resource = path.kind.resource();
+        let slug = path.slug;
         Url::parse(&format!("https://klipy.com/{resource}/{slug}/player")).ok()
     }
 
@@ -97,7 +98,7 @@ async fn resolve_klipy_media(
     nsfw_mode: &str,
 ) -> Option<EmbedMedia> {
     let url = format.url.as_deref()?;
-    let resolved_url = resolve_relative_url(&ctx.original_url, url)?;
+    let resolved_url = resolve_http_url(&ctx.original_url, url)?;
     let meta = match ctx.media_proxy.get_metadata(&resolved_url, nsfw_mode).await {
         Ok(meta) => meta,
         Err(err) => {
@@ -105,50 +106,28 @@ async fn resolve_klipy_media(
             return None;
         }
     };
-    Some(build_embed_media_payload(
-        &resolved_url,
-        &meta,
-        format.width,
-        format.height,
-    ))
-}
-
-fn klipy_path(url: &Url) -> Option<(String, String)> {
-    if !is_klipy_host(url) {
-        return None;
-    }
-    static PATH_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^/(gif|gifs|clip|clips)/([^/]+)").expect("valid regex")
-    });
-    let caps = PATH_RE.captures(url.path())?;
-    Some((
-        caps.get(1)?.as_str().to_owned(),
-        caps.get(2)?.as_str().to_owned(),
-    ))
-}
-
-fn klipy_resource(kind: &str) -> &'static str {
-    if kind.starts_with("clip") {
-        "clips"
-    } else {
-        "gifs"
-    }
+    Some(meta.to_embed_media_sized(&resolved_url, format.width, format.height))
 }
 
 async fn resolve_media_via_api(
     ctx: &ResolveContext<'_>,
     api_key: &str,
 ) -> anyhow::Result<Option<KlipyMediaFormats>> {
-    let Some((kind, slug)) = klipy_path(&ctx.original_url) else {
+    let Some(path) = fluxer_common::klipy::parse_share_path(&ctx.original_url) else {
         return Ok(None);
     };
-    let resource = klipy_resource(&kind);
-    let url = klipy_direct_url(api_key, resource, &slug)?;
-    let response = http_fetch::fetch_url(
-        &ctx.http_client,
-        url.as_str(),
-        KLIPY_API_MAX_BYTES,
-        KLIPY_API_TIMEOUT,
+    let url = fluxer_common::klipy::direct_items_url(api_key, path.kind, &path.slug)?;
+    let response = fetch_items_with_retry(
+        || {
+            http_fetch::fetch_url(
+                &ctx.http_client,
+                url.as_str(),
+                KLIPY_API_MAX_BYTES,
+                KLIPY_API_TIMEOUT,
+            )
+        },
+        &KLIPY_API_RETRY_DELAYS,
+        Instant::now() + KLIPY_API_RETRY_BUDGET,
     )
     .await?;
 
@@ -166,15 +145,32 @@ async fn resolve_media_via_api(
         .and_then(extract_klipy_api_media))
 }
 
-fn klipy_direct_url(api_key: &str, resource: &str, slug: &str) -> anyhow::Result<Url> {
-    let mut url = Url::parse(KLIPY_API_V1_BASE_URL)?;
-    url.path_segments_mut()
-        .map_err(|_| anyhow::anyhow!("KLIPY API base URL cannot be a base"))?
-        .push(api_key)
-        .push(resource)
-        .push("items");
-    url.query_pairs_mut().append_pair("slugs", slug);
-    Ok(url)
+async fn fetch_items_with_retry<F, Fut>(
+    mut fetch: F,
+    retry_delays: &[Duration],
+    deadline: Instant,
+) -> anyhow::Result<http_fetch::FetchResult>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = anyhow::Result<http_fetch::FetchResult>>,
+{
+    let mut response = fetch().await?;
+    for delay in retry_delays {
+        if !is_transient_status(response.status) || Instant::now() + *delay > deadline {
+            break;
+        }
+        tracing::warn!(
+            status = response.status,
+            "KLIPY direct API lookup returned a transient status, retrying"
+        );
+        tokio::time::sleep(*delay).await;
+        response = fetch().await?;
+    }
+    Ok(response)
+}
+
+fn is_transient_status(status: u16) -> bool {
+    status == 429 || (500..600).contains(&status)
 }
 
 fn extract_klipy_api_media(item: &serde_json::Value) -> Option<KlipyMediaFormats> {
@@ -230,34 +226,6 @@ fn klipy_meta_dimension(
         .and_then(|value| u32::try_from(value).ok())
 }
 
-fn resolve_relative_url(base_url: &Url, media_url: &str) -> Option<String> {
-    let url = base_url.join(media_url).ok()?;
-    if matches!(url.scheme(), "http" | "https") {
-        Some(url.to_string())
-    } else {
-        None
-    }
-}
-
-fn build_embed_media_payload(
-    url: &str,
-    metadata: &MediaMetadata,
-    width: Option<u32>,
-    height: Option<u32>,
-) -> EmbedMedia {
-    EmbedMedia {
-        url: Some(url.to_owned()),
-        width: width.or(metadata.width),
-        height: height.or(metadata.height),
-        placeholder: metadata.placeholder.clone(),
-        flags: embed_media_flags(metadata),
-        content_hash: Some(metadata.content_hash.clone()),
-        content_type: Some(metadata.content_type.clone()),
-        duration: metadata.duration.map(|duration| duration as u32),
-        ..Default::default()
-    }
-}
-
 fn extract_media_format(value: Option<&serde_json::Value>) -> Option<KlipyMediaFormat> {
     let value = value?;
     if let Some(url) = value.as_str().filter(|url| !url.is_empty()) {
@@ -284,13 +252,45 @@ fn extract_media_format(value: Option<&serde_json::Value>) -> Option<KlipyMediaF
     })
 }
 
+use super::default_helpers::resolve_http_url;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
-    #[test]
-    fn resolve_relative_url_rejects_non_http() {
-        let base = Url::parse("https://klipy.com/gifs/test").unwrap();
-        assert!(resolve_relative_url(&base, "ftp://evil.com/file").is_none());
+    async fn run(statuses: &[u16]) -> (u16, usize) {
+        let calls = Mutex::new(0usize);
+        let response = fetch_items_with_retry(
+            || {
+                let mut count = calls.lock().unwrap();
+                let status = statuses[(*count).min(statuses.len() - 1)];
+                *count += 1;
+                async move {
+                    Ok(http_fetch::FetchResult {
+                        bytes: Vec::new(),
+                        headers: reqwest::header::HeaderMap::new(),
+                        status,
+                    })
+                }
+            },
+            &[Duration::ZERO, Duration::ZERO],
+            Instant::now() + Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+        (response.status, *calls.lock().unwrap())
+    }
+
+    #[tokio::test]
+    async fn retries_a_rate_limited_lookup() {
+        assert_eq!(run(&[429, 200]).await, (200, 2));
+        assert_eq!(run(&[503, 429, 200]).await, (200, 3));
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_a_final_answer() {
+        assert_eq!(run(&[404]).await, (404, 1));
+        assert_eq!(run(&[429, 429, 429, 200]).await, (429, 3));
     }
 }

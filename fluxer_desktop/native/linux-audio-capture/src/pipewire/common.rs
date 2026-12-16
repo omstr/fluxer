@@ -169,15 +169,6 @@ pub(crate) fn is_routable_media_class(class: &str) -> bool {
     )
 }
 
-#[cfg(test)]
-pub(crate) fn build_virtual_sink_props() -> PropertiesBox {
-    build_virtual_sink_props_for(
-        SINK_NODE_NAME,
-        SINK_NODE_DESCRIPTION,
-        VirtualSinkKind::LegacyVirtualSource,
-    )
-}
-
 pub(crate) fn build_virtual_sink_props_for(
     node_name: &str,
     description: &str,
@@ -185,7 +176,7 @@ pub(crate) fn build_virtual_sink_props_for(
 ) -> PropertiesBox {
     let media_class = match kind {
         VirtualSinkKind::LegacyVirtualSource => "Audio/Source/Virtual",
-        VirtualSinkKind::PrivateAudioSink => "Audio/Sink",
+        VirtualSinkKind::PrivateAudioSink => "Audio/Sink/Internal",
     };
     let mut props = properties! {
         "factory.name" => "support.null-audio-sink",

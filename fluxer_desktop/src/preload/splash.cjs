@@ -3,7 +3,6 @@
 const {ipcRenderer} = require('electron');
 
 const SPLASH_STATE_CHANNEL = 'desktop-splash:state';
-const SPLASH_REVEALED_CHANNEL = 'desktop-splash:revealed';
 const SPLASH_READY_CHANNEL = 'desktop-splash:ready';
 const SPLASH_RETRY_CHANNEL = 'desktop-splash:retry-now';
 const SPLASH_QUIT_CHANNEL = 'desktop-splash:quit';
@@ -19,22 +18,10 @@ const COUNTDOWN_INTERVAL_MS = 1000;
 const SPLASH_BRANDING_WAIT_MS = 400;
 const SPLASH_FONT_FACES = Object.freeze(['400 12px "Fluxer Sans"', '500 16px "Fluxer Sans"']);
 const NON_BREAKING_SPACE = '\u00a0';
-const SPLASH_ACTION_LABEL_MAX_LENGTH = 48;
-const SPLASH_MESSAGE_MAX_LENGTH = 160;
-const SPLASH_VERSION_LABEL_MAX_LENGTH = 64;
-const SPLASH_OPTION_LABEL_MAX_LENGTH = 48;
-const SPLASH_OPTION_BUTTON_LABEL_MAX_LENGTH = 24;
-const SPLASH_OPTION_MAX_COUNT = 8;
-const SPLASH_OPTION_VALUE_PATTERN = /^[a-z0-9_]{1,32}$/;
 const DIAGNOSTICS_REVEAL_MS = 30000;
 const DIAGNOSTICS_COPIED_MS = 2000;
 const BYTES_PER_MEGABYTE = 1000000;
 const BYTES_PER_KILOBYTE = 1000;
-
-const SplashLayout = Object.freeze({
-	SPLASH: 'splash',
-	MANUAL_UPDATE: 'manual-update',
-});
 
 const SplashStatus = Object.freeze({
 	CHECKING_FOR_UPDATES: 'checking-for-updates',
@@ -47,18 +34,13 @@ const SplashStatus = Object.freeze({
 	SHELL_UPDATE_RESTARTING: 'shell-update-restarting',
 	BLOCKED_UPDATE_REQUIRED: 'blocked-update-required',
 	BLOCKED_UPDATE_UNREACHABLE: 'blocked-update-unreachable',
-	BLOCKED_SECURITY_UPDATE_REQUIRED: 'blocked-security-update-required',
-	BLOCKED_SECURITY_UPDATE_MANAGED: 'blocked-security-update-managed',
 	BLOCKED_SHELL_UPDATE: 'blocked-shell-update',
-	BLOCKED_SHELL_UPDATE_MANAGED: 'blocked-shell-update-managed',
 	BLOCKED_UNSUPPORTED_BUILD: 'blocked-unsupported-build',
 	LAUNCHING: 'launching',
 	UNREACHABLE_LAUNCH: 'unreachable-launch',
 	WAITING_LOCAL_NETWORK: 'waiting-local-network',
 });
 
-const KNOWN_LAYOUTS = new Set(Object.values(SplashLayout));
-const KNOWN_STATUSES = new Set(Object.values(SplashStatus));
 const PROGRESS_STATUSES = new Set([
 	SplashStatus.DOWNLOADING_UPDATES,
 	SplashStatus.DOWNLOAD_STALLED,
@@ -70,7 +52,6 @@ const DIAGNOSTICS_STATUSES = new Set([
 	SplashStatus.DOWNLOAD_STALLED,
 	SplashStatus.BLOCKED_UPDATE_REQUIRED,
 	SplashStatus.BLOCKED_UPDATE_UNREACHABLE,
-	SplashStatus.BLOCKED_SECURITY_UPDATE_REQUIRED,
 	SplashStatus.BLOCKED_SHELL_UPDATE,
 	SplashStatus.BLOCKED_UNSUPPORTED_BUILD,
 	SplashStatus.UNREACHABLE_LAUNCH,
@@ -81,153 +62,117 @@ const ACTION_CHANNELS = new Map([
 	['download', SPLASH_OPEN_DOWNLOAD_CHANNEL],
 	['quit', SPLASH_QUIT_CHANNEL],
 ]);
-const SPLASH_FALLBACK_ACTION = Object.freeze({kind: 'quit', label: 'Quit'});
+const DEFAULT_STRINGS = Object.freeze({
+	windowTitle: 'Fluxer Updater',
+	checkingForUpdates: 'Checking for updates…',
+	downloadingUpdates: 'Downloading update {current} of {total}…',
+	installingUpdates: 'Installing update {current} of {total}…',
+	verifying: 'Verifying files…',
+	downloadStalled: 'Download stalled. Retrying in {seconds} sec…',
+	updateFailed: 'Update failed. Retrying in {seconds} sec…',
+	shellUpdateDownloading: 'Updating Fluxer…',
+	shellUpdateRestarting: 'Restarting to finish the update…',
+	blockedUpdateRequired: 'Update required to continue',
+	blockedUpdateUnreachable: "Can't reach the Fluxer update server",
+	blockedShellUpdate: 'A new version of Fluxer is required',
+	blockedUnsupportedBuild: 'This installation is incomplete. Reinstall Fluxer',
+	launching: 'Starting…',
+	unreachableLaunch: 'Starting offline…',
+	waitingLocalNetwork: 'Waiting for local network permission…',
+	downloadAmount: '{received} of {total} MB',
+	downloadAmountWithSpeed: '{received} of {total} MB, {speed}',
+	speedMegabytes: '{value} MB/s',
+	speedKilobytes: '{value} KB/s',
+	openLogs: 'Open logs',
+	copyDiagnostics: 'Copy diagnostics',
+	copied: 'Copied',
+});
+const PLACEHOLDER_PATTERN = /\{(\w+)\}/g;
+const DEFAULT_STATE = Object.freeze({
+	status: SplashStatus.CHECKING_FOR_UPDATES,
+	current: null,
+	total: null,
+	progress: null,
+	seconds: null,
+	receivedBytes: null,
+	totalBytes: null,
+	bytesPerSecond: null,
+	action: null,
+	message: null,
+	locale: 'en-US',
+	strings: DEFAULT_STRINGS,
+});
 
 let splashState = null;
-let renderedLayout = null;
-let renderedManualSignature = null;
+let splashBuilt = false;
 let countdownTimer = null;
-let selectedOption = null;
 let splashStartedAt = Number.POSITIVE_INFINITY;
 let diagnosticsRevealTimer = null;
 let diagnosticsCopiedTimer = null;
+let diagnosticsCopied = false;
 
-function toCount(value) {
-	if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-	return Math.max(0, Math.trunc(value));
+function getString(state, name) {
+	const strings = state.strings ?? DEFAULT_STRINGS;
+	const value = strings[name];
+	return typeof value === 'string' && value.length > 0 ? value : DEFAULT_STRINGS[name];
 }
 
-function toText(value, maxLength) {
-	if (typeof value !== 'string') return null;
-	const trimmed = value.trim();
-	if (trimmed.length === 0) return null;
-	return trimmed.slice(0, maxLength);
+function formatString(state, name, values) {
+	return getString(state, name).replace(PLACEHOLDER_PATTERN, (match, key) =>
+		Object.hasOwn(values, key) ? values[key] : match,
+	);
 }
 
-function normalizeAction(value) {
-	if (value == null || typeof value !== 'object') return null;
-	if (typeof value.kind !== 'string' || !ACTION_CHANNELS.has(value.kind)) return null;
-	const label = toText(value.label, SPLASH_ACTION_LABEL_MAX_LENGTH);
-	if (label == null) return null;
-	return {kind: value.kind, label};
-}
-
-function normalizeOption(value) {
-	if (value == null || typeof value !== 'object') return null;
-	if (typeof value.value !== 'string' || !SPLASH_OPTION_VALUE_PATTERN.test(value.value)) return null;
-	if (typeof value.kind !== 'string' || !ACTION_CHANNELS.has(value.kind)) return null;
-	const label = toText(value.label, SPLASH_OPTION_LABEL_MAX_LENGTH);
-	if (label == null) return null;
-	const buttonLabel = toText(value.buttonLabel, SPLASH_OPTION_BUTTON_LABEL_MAX_LENGTH);
-	if (buttonLabel == null) return null;
-	return {value: value.value, label, buttonLabel, kind: value.kind};
-}
-
-function normalizeOptions(value) {
-	if (!Array.isArray(value)) return null;
-	const accepted = [];
-	for (const entry of value.slice(0, SPLASH_OPTION_MAX_COUNT)) {
-		const option = normalizeOption(entry);
-		if (option != null) {
-			accepted.push(option);
-		}
+function createNumberFormat(state, options) {
+	try {
+		return new Intl.NumberFormat(state.locale, options);
+	} catch {
+		return new Intl.NumberFormat(undefined, options);
 	}
-	return accepted.length === 0 ? null : accepted;
 }
 
-function withManualUpdateAffordance(state) {
-	if (state.layout !== SplashLayout.MANUAL_UPDATE) return state;
-	if (state.options != null || state.action != null) return state;
-	return {...state, action: SPLASH_FALLBACK_ACTION};
-}
-
-function normalizeState(payload) {
-	if (payload == null || typeof payload !== 'object') {
-		return {
-			layout: SplashLayout.SPLASH,
-			status: SplashStatus.CHECKING_FOR_UPDATES,
-			requiredSecurityUpdate: false,
-			current: null,
-			total: null,
-			progress: null,
-			seconds: null,
-			receivedBytes: null,
-			totalBytes: null,
-			bytesPerSecond: null,
-			action: null,
-			message: null,
-			versionLabel: null,
-			options: null,
-		};
-	}
-	return withManualUpdateAffordance({
-		layout: KNOWN_LAYOUTS.has(payload.layout) ? payload.layout : SplashLayout.SPLASH,
-		status: KNOWN_STATUSES.has(payload.status) ? payload.status : SplashStatus.CHECKING_FOR_UPDATES,
-		requiredSecurityUpdate: payload.requiredSecurityUpdate === true,
-		current: toCount(payload.current),
-		total: toCount(payload.total),
-		progress: typeof payload.progress === 'number' && Number.isFinite(payload.progress) ? payload.progress : null,
-		seconds: toCount(payload.seconds),
-		receivedBytes: toCount(payload.receivedBytes),
-		totalBytes: toCount(payload.totalBytes),
-		bytesPerSecond: toCount(payload.bytesPerSecond),
-		action: normalizeAction(payload.action),
-		message: toText(payload.message, SPLASH_MESSAGE_MAX_LENGTH),
-		versionLabel: toText(payload.versionLabel, SPLASH_VERSION_LABEL_MAX_LENGTH),
-		options: normalizeOptions(payload.options),
-	});
+function formatInteger(state, value) {
+	return createNumberFormat(state, {maximumFractionDigits: 0}).format(value ?? 0);
 }
 
 function getStatusText(state) {
 	switch (state.status) {
 		case SplashStatus.DOWNLOADING_UPDATES:
-			return state.requiredSecurityUpdate
-				? `Downloading required security update ${state.current ?? 0} of ${state.total ?? 0}…`
-				: `Downloading update ${state.current ?? 0} of ${state.total ?? 0}…`;
+			return formatString(state, 'downloadingUpdates', {
+				current: formatInteger(state, state.current),
+				total: formatInteger(state, state.total),
+			});
 		case SplashStatus.INSTALLING_UPDATES:
-			return state.requiredSecurityUpdate
-				? `Installing required security update ${state.current ?? 0} of ${state.total ?? 0}…`
-				: `Installing update ${state.current ?? 0} of ${state.total ?? 0}…`;
+			return formatString(state, 'installingUpdates', {
+				current: formatInteger(state, state.current),
+				total: formatInteger(state, state.total),
+			});
 		case SplashStatus.VERIFYING:
-			return state.requiredSecurityUpdate ? 'Verifying required security update…' : 'Verifying files…';
+			return getString(state, 'verifying');
 		case SplashStatus.DOWNLOAD_STALLED:
-			return `Download stalled. Retrying in ${state.seconds ?? 0} sec…`;
+			return formatString(state, 'downloadStalled', {seconds: formatInteger(state, state.seconds)});
 		case SplashStatus.UPDATE_FAILURE:
-			return state.requiredSecurityUpdate
-				? `Required security update failed. Retrying in ${state.seconds ?? 0} sec…`
-				: `Update failed. Retrying in ${state.seconds ?? 0} sec…`;
+			return formatString(state, 'updateFailed', {seconds: formatInteger(state, state.seconds)});
 		case SplashStatus.SHELL_UPDATE_DOWNLOADING:
-			return state.requiredSecurityUpdate ? 'Downloading required security update…' : 'Updating Fluxer…';
+			return getString(state, 'shellUpdateDownloading');
 		case SplashStatus.SHELL_UPDATE_RESTARTING:
-			return state.requiredSecurityUpdate
-				? 'Restarting to finish the required security update…'
-				: 'Restarting to finish the update…';
+			return getString(state, 'shellUpdateRestarting');
 		case SplashStatus.BLOCKED_UPDATE_REQUIRED:
-			return state.requiredSecurityUpdate
-				? 'A required security update is needed to continue'
-				: 'Update required to continue';
+			return getString(state, 'blockedUpdateRequired');
 		case SplashStatus.BLOCKED_UPDATE_UNREACHABLE:
-			return "Can't reach the Fluxer update server";
-		case SplashStatus.BLOCKED_SECURITY_UPDATE_REQUIRED:
-			return 'A required security update is needed to continue';
-		case SplashStatus.BLOCKED_SECURITY_UPDATE_MANAGED:
-			return 'Install the required security update through your package manager';
+			return getString(state, 'blockedUpdateUnreachable');
 		case SplashStatus.BLOCKED_SHELL_UPDATE:
-			return state.requiredSecurityUpdate
-				? 'A required security update is needed to continue'
-				: 'A new version of Fluxer is required';
-		case SplashStatus.BLOCKED_SHELL_UPDATE_MANAGED:
-			return 'Update Fluxer through your package manager';
+			return getString(state, 'blockedShellUpdate');
 		case SplashStatus.BLOCKED_UNSUPPORTED_BUILD:
-			return 'This installation is incomplete. Reinstall Fluxer';
+			return getString(state, 'blockedUnsupportedBuild');
 		case SplashStatus.LAUNCHING:
-			return 'Starting…';
+			return getString(state, 'launching');
 		case SplashStatus.UNREACHABLE_LAUNCH:
-			return 'Starting offline…';
+			return getString(state, 'unreachableLaunch');
 		case SplashStatus.WAITING_LOCAL_NETWORK:
-			return 'Waiting for local network permission…';
+			return getString(state, 'waitingLocalNetwork');
 		default:
-			return state.requiredSecurityUpdate ? 'Checking for required security update…' : 'Checking for updates…';
+			return getString(state, 'checkingForUpdates');
 	}
 }
 
@@ -243,28 +188,40 @@ function toProgressPercent(state) {
 	return Math.min(100, Math.max(0, state.progress));
 }
 
-function formatMegabytes(bytes) {
-	const megabytes = bytes / BYTES_PER_MEGABYTE;
-	return megabytes >= 10 ? String(Math.round(megabytes)) : megabytes.toFixed(1);
+function formatOneDecimal(state, value) {
+	return createNumberFormat(state, {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(value);
 }
 
-function formatSpeed(bytesPerSecond) {
+function formatMegabytes(state, bytes) {
+	const megabytes = bytes / BYTES_PER_MEGABYTE;
+	return megabytes >= 10 ? formatInteger(state, Math.round(megabytes)) : formatOneDecimal(state, megabytes);
+}
+
+function formatSpeed(state, bytesPerSecond) {
 	if (bytesPerSecond >= BYTES_PER_MEGABYTE) {
-		return `${(bytesPerSecond / BYTES_PER_MEGABYTE).toFixed(1)} MB/s`;
+		return formatString(state, 'speedMegabytes', {value: formatOneDecimal(state, bytesPerSecond / BYTES_PER_MEGABYTE)});
 	}
-	return `${Math.max(0, Math.round(bytesPerSecond / BYTES_PER_KILOBYTE))} KB/s`;
+	return formatString(state, 'speedKilobytes', {
+		value: formatInteger(state, Math.max(0, Math.round(bytesPerSecond / BYTES_PER_KILOBYTE))),
+	});
 }
 
 function getMetricsText(state) {
 	if (state.status !== SplashStatus.DOWNLOADING_UPDATES && state.status !== SplashStatus.DOWNLOAD_STALLED) return '';
 	if (state.receivedBytes === null || state.totalBytes === null || state.totalBytes === 0) return '';
-	const amount = `${formatMegabytes(state.receivedBytes)} of ${formatMegabytes(state.totalBytes)} MB`;
-	if (state.status !== SplashStatus.DOWNLOADING_UPDATES || state.bytesPerSecond === null) return amount;
-	return `${amount}, ${formatSpeed(state.bytesPerSecond)}`;
+	const received = formatMegabytes(state, state.receivedBytes);
+	const total = formatMegabytes(state, state.totalBytes);
+	if (state.status !== SplashStatus.DOWNLOADING_UPDATES || state.bytesPerSecond === null) {
+		return formatString(state, 'downloadAmount', {received, total});
+	}
+	return formatString(state, 'downloadAmountWithSpeed', {
+		received,
+		total,
+		speed: formatSpeed(state, state.bytesPerSecond),
+	});
 }
 
 function shouldShowDiagnostics(state) {
-	if (state.layout !== SplashLayout.SPLASH) return false;
 	if (DIAGNOSTICS_HIDDEN_STATUSES.has(state.status)) return false;
 	if (DIAGNOSTICS_STATUSES.has(state.status)) return true;
 	return Date.now() - splashStartedAt >= DIAGNOSTICS_REVEAL_MS;
@@ -303,19 +260,15 @@ function createProgressPlaceholder() {
 	return placeholder;
 }
 
-function sendSplashAction(kind, value) {
+function sendSplashAction(kind) {
 	const channel = ACTION_CHANNELS.get(kind);
 	if (channel == null) return;
-	if (value === undefined) {
-		ipcRenderer.send(channel);
-		return;
-	}
-	ipcRenderer.send(channel, value);
+	ipcRenderer.send(channel);
 }
 
 function onSplashActionClick() {
 	if (splashState == null || splashState.action == null) return;
-	sendSplashAction(splashState.action.kind, undefined);
+	sendSplashAction(splashState.action.kind);
 }
 
 function buildSplashLayout(mount) {
@@ -341,20 +294,22 @@ function buildDiagnosticsRow() {
 	const row = createNode('div', 'splash-diagnostics');
 	const openLogs = createNode('button', 'splash-diagnostics-link');
 	openLogs.setAttribute('data-action', 'open-logs');
-	openLogs.textContent = 'Open logs';
+	openLogs.textContent = getString(DEFAULT_STATE, 'openLogs');
 	openLogs.addEventListener('click', () => {
 		ipcRenderer.send(SPLASH_OPEN_LOGS_CHANNEL);
 	});
 	const copy = createNode('button', 'splash-diagnostics-link');
 	copy.setAttribute('data-action', 'copy-diagnostics');
-	copy.textContent = 'Copy diagnostics';
+	copy.textContent = getString(DEFAULT_STATE, 'copyDiagnostics');
 	copy.addEventListener('click', () => {
 		ipcRenderer.send(SPLASH_COPY_DIAGNOSTICS_CHANNEL);
-		copy.textContent = 'Copied';
+		diagnosticsCopied = true;
+		render();
 		if (diagnosticsCopiedTimer != null) clearTimeout(diagnosticsCopiedTimer);
 		diagnosticsCopiedTimer = setTimeout(() => {
 			diagnosticsCopiedTimer = null;
-			copy.textContent = 'Copy diagnostics';
+			diagnosticsCopied = false;
+			render();
 		}, DIAGNOSTICS_COPIED_MS);
 	});
 	row.appendChild(openLogs);
@@ -365,6 +320,10 @@ function buildDiagnosticsRow() {
 function reconcileDiagnostics(mount, state) {
 	const row = mount.querySelector('.splash-diagnostics');
 	if (row == null) return;
+	const openLogs = row.querySelector('[data-action="open-logs"]');
+	if (openLogs != null) openLogs.textContent = getString(state, 'openLogs');
+	const copy = row.querySelector('[data-action="copy-diagnostics"]');
+	if (copy != null) copy.textContent = getString(state, diagnosticsCopied ? 'copied' : 'copyDiagnostics');
 	if (shouldShowDiagnostics(state)) {
 		row.classList.add('is-visible');
 	} else {
@@ -409,111 +368,14 @@ function reconcileAction(mount, state) {
 	existing.textContent = state.action.label;
 }
 
-function findSelectedOption() {
-	if (splashState == null || splashState.options == null) return null;
-	return splashState.options.find((option) => option.value === selectedOption) ?? null;
-}
-
-function manualUpdateSignature(state) {
-	return JSON.stringify([state.action, state.options]);
-}
-
-function patchManualUpdateText(mount, state) {
-	const message = mount.querySelector('.dl-update-message');
-	if (message != null) {
-		message.textContent = state.message ?? '';
-	}
-	const version = mount.querySelector('.dl-version-message');
-	if (version != null) {
-		version.textContent = state.versionLabel ?? '';
-	}
-}
-
-function buildManualUpdateLayout(mount, state) {
-	const splash = createNode('div');
-	splash.id = 'splash';
-	const inner = createNode('div', 'splash-inner-dl');
-	const markBox = createNode('div', 'splash-mark-dl');
-	markBox.appendChild(createMark(null));
-	const message = createNode('div', 'dl-update-message');
-	message.textContent = state.message ?? '';
-	const version = createNode('div', 'dl-version-message');
-	version.textContent = state.versionLabel ?? '';
-	inner.appendChild(markBox);
-	inner.appendChild(message);
-	inner.appendChild(buildManualUpdateControl(state));
-	inner.appendChild(version);
-	splash.appendChild(inner);
-	mount.replaceChildren(splash);
-}
-
-function buildManualUpdateControl(state) {
-	return state.options == null ? buildManualUpdateAction(state) : buildManualUpdatePicker(state);
-}
-
-function buildManualUpdateAction(state) {
-	const frame = createNode('div', 'dl-action-frame');
-	const button = createNode('button', 'dl-button');
-	button.id = 'dl-button';
-	button.textContent = state.action.label;
-	button.addEventListener('click', onSplashActionClick);
-	frame.appendChild(button);
-	return frame;
-}
-
-function buildManualUpdatePicker(state) {
-	const frame = createNode('div', 'dl-select-frame');
-	const selectBox = createNode('div', 'dl-select');
-	const select = createNode('select');
-	select.id = 'dl-select-input';
-	for (const option of state.options) {
-		const node = createNode('option');
-		node.value = option.value;
-		node.textContent = option.label;
-		select.appendChild(node);
-	}
-	selectBox.appendChild(select);
-	const button = createNode('button', 'dl-button');
-	button.id = 'dl-button';
-	if (findSelectedOption() == null) {
-		selectedOption = state.options[0].value;
-	}
-	const initial = findSelectedOption();
-	select.value = selectedOption;
-	button.textContent = initial == null ? '' : initial.buttonLabel;
-	select.addEventListener('change', () => {
-		selectedOption = select.value;
-		const option = findSelectedOption();
-		button.textContent = option == null ? '' : option.buttonLabel;
-	});
-	button.addEventListener('click', () => {
-		const option = findSelectedOption();
-		if (option == null) return;
-		sendSplashAction(option.kind, option.value);
-	});
-	frame.appendChild(selectBox);
-	frame.appendChild(button);
-	return frame;
-}
-
 function render() {
 	const mount = document.getElementById(SPLASH_MOUNT_ID);
 	if (mount == null) return;
-	const state = splashState ?? normalizeState(null);
-	if (state.layout === SplashLayout.MANUAL_UPDATE) {
-		const signature = manualUpdateSignature(state);
-		if (renderedLayout !== SplashLayout.MANUAL_UPDATE || renderedManualSignature !== signature) {
-			renderedLayout = SplashLayout.MANUAL_UPDATE;
-			renderedManualSignature = signature;
-			buildManualUpdateLayout(mount, state);
-			return;
-		}
-		patchManualUpdateText(mount, state);
-		return;
-	}
-	if (renderedLayout !== SplashLayout.SPLASH) {
-		renderedLayout = SplashLayout.SPLASH;
-		renderedManualSignature = null;
+	const state = splashState ?? DEFAULT_STATE;
+	document.documentElement.lang = typeof state.locale === 'string' ? state.locale : DEFAULT_STATE.locale;
+	document.title = getString(state, 'windowTitle');
+	if (!splashBuilt) {
+		splashBuilt = true;
 		buildSplashLayout(mount);
 	}
 	const statusNode = mount.querySelector('.splash-status');
@@ -534,7 +396,7 @@ function render() {
 }
 
 function hasCountdown(state) {
-	return state.layout === SplashLayout.SPLASH && state.seconds != null && state.seconds > 0;
+	return state.seconds != null && state.seconds > 0;
 }
 
 function stopCountdown() {
@@ -562,7 +424,7 @@ function syncCountdown(state) {
 }
 
 ipcRenderer.on(SPLASH_STATE_CHANNEL, (_event, payload) => {
-	splashState = normalizeState(payload);
+	splashState = payload ?? DEFAULT_STATE;
 	syncCountdown(splashState);
 	render();
 });
@@ -602,15 +464,8 @@ function restartDiagnosticsReveal() {
 	}, DIAGNOSTICS_REVEAL_MS);
 }
 
-ipcRenderer.on(SPLASH_REVEALED_CHANNEL, () => {
-	restartDiagnosticsReveal();
-	render();
-});
-
 window.addEventListener('DOMContentLoaded', () => {
-	if (!/(?:^|[?&])held=1(?:&|$)/.test(window.location?.search ?? '')) {
-		restartDiagnosticsReveal();
-	}
+	restartDiagnosticsReveal();
 	render();
 	const mount = document.getElementById(SPLASH_MOUNT_ID);
 	const branded = mount == null ? Promise.resolve() : waitForBranding(mount);

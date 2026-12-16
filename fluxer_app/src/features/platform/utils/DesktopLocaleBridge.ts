@@ -2,6 +2,7 @@
 
 import {
 	CANCEL_DESCRIPTOR,
+	COPIED_DESCRIPTOR,
 	IDLE_DESCRIPTOR,
 	ONLINE_DESCRIPTOR,
 	OPEN_SETTINGS_DESCRIPTOR,
@@ -222,14 +223,28 @@ const DISCONNECT_FROM_VOICE_DESCRIPTOR = msg({
 	message: 'Disconnect from voice',
 	comment: 'Tray menu item. Leaves the current voice call when the channel name is unavailable.',
 });
+const TURN_OFF_CUSTOM_CSS_DESCRIPTOR = msg({
+	message: 'Turn off custom CSS',
+	comment:
+		'Tray menu item in the desktop app. Stops applying quick CSS and saved themes in the app, for example when CSS breaks it.',
+});
+const TURN_ON_CUSTOM_CSS_DESCRIPTOR = msg({
+	message: 'Turn on custom CSS',
+	comment: 'Tray menu item in the desktop app. Applies quick CSS and saved themes in the app again.',
+});
 const CHECK_FOR_UPDATES_DESCRIPTOR = msg({
 	message: 'Check for updates',
 	comment: 'Tray menu item. Triggers the auto-updater to look for a new desktop build.',
 });
-const UPDATE_APP_NOW_DESCRIPTOR = msg({
-	message: 'Update {appName} now',
+const RELOAD_TO_UPDATE_DESCRIPTOR = msg({
+	message: 'Reload {appName} to update',
 	comment:
-		'Tray menu item shown only while a desktop update is waiting. Clicking it installs the update. {appName} is the desktop app name (typically Fluxer).',
+		'Tray menu item shown only while a downloaded update of the app files is waiting. Clicking it reloads the window to apply it. {appName} is the desktop app name (typically Fluxer).',
+});
+const RESTART_TO_UPDATE_DESCRIPTOR = msg({
+	message: 'Restart {appName} to update',
+	comment:
+		'Tray menu item shown only while a downloaded update of the desktop app itself is waiting. Clicking it restarts the app to apply it. {appName} is the desktop app name (typically Fluxer).',
 });
 const CHECK_FOR_UPDATES_MENU_DESCRIPTOR = msg({
 	message: 'Check for updates...',
@@ -237,11 +252,11 @@ const CHECK_FOR_UPDATES_MENU_DESCRIPTOR = msg({
 		'Desktop app menu item that looks for a new desktop version. The trailing ellipsis shows that a dialog follows.',
 });
 const UPDATE_AVAILABLE_MESSAGE_DESCRIPTOR = msg({
-	message: 'An update for {appName} is available.',
-	comment: 'Native desktop dialog headline after a manual update check found an update.',
+	message: 'An update for {appName} is ready to install.',
+	comment: 'Native desktop dialog headline shown once an update has been downloaded and can be applied.',
 });
 const UPDATE_AVAILABLE_DETAIL_DESCRIPTOR = msg({
-	message: '{appName} will close, install the update and open again.',
+	message: '{appName} will restart to finish updating.',
 	comment:
 		'Native desktop dialog body under the update available headline when the desktop app itself updates. Explains what Update now does.',
 });
@@ -274,6 +289,20 @@ const UPDATE_MANUAL_MESSAGE_DESCRIPTOR = msg({
 const UPDATE_MANUAL_DETAIL_DESCRIPTOR = msg({
 	message: 'Download the new version to update {appName}.',
 	comment: 'Native desktop dialog body under the headline announcing a new version that must be downloaded by hand.',
+});
+const UPDATE_MANAGED_DETAIL_DESCRIPTOR = msg({
+	message: 'Update {appName} with your package manager, or download the new version.',
+	comment:
+		'Native desktop dialog body under the headline announcing a new version, shown on a Linux install managed by a package manager such as a deb, rpm or AUR package. {appName} is the desktop app name (typically Fluxer).',
+});
+const UPDATE_FLATPAK_DETAIL_DESCRIPTOR = msg({
+	message: 'Update {appName} from your software center.',
+	comment:
+		'Native desktop dialog body under the headline announcing a new version, shown on a Flatpak install. {appName} is the desktop app name (typically Fluxer).',
+});
+const UPDATE_OPEN_SOFTWARE_CENTER_DESCRIPTOR = msg({
+	message: 'Open software center',
+	comment: 'Native desktop dialog button on a Flatpak install that opens the software center page for the desktop app.',
 });
 const UPDATE_UP_TO_DATE_MESSAGE_DESCRIPTOR = msg({
 	message: '{appName} is up to date.',
@@ -328,6 +357,37 @@ const NEW_DIRECT_MESSAGE_DESCRIPTOR = msg({
 const COMPOSE_A_NEW_DIRECT_MESSAGE_DESCRIPTOR = msg({
 	message: 'Compose a new direct message',
 	comment: 'Windows jump-list task description (tooltip text) for the New direct message action.',
+});
+const TRAY_ACCOUNTS_DESCRIPTOR = msg({
+	message: 'Accounts',
+	comment: 'Tray and dock menu submenu title listing every signed-in account.',
+});
+const TRAY_CHOOSE_ACCOUNT_DESCRIPTOR = msg({
+	message: 'Choose an account…',
+	comment: 'Tray and dock menu item that opens the full-screen account picker.',
+});
+const TRAY_ACCOUNT_WITH_HOST_DESCRIPTOR = msg({
+	message: '{name} ({host})',
+	comment:
+		'Tray menu account item when the signed-in accounts are on more than one instance. {name} is the account name, {host} is the instance address.',
+});
+const TRAY_ACCOUNT_NUMBERED_DESCRIPTOR = msg({
+	message: 'Account {number}',
+	comment:
+		'Tray and dock menu account item while streamer mode hides personal information. {number} is the account position in the list, such as 2.',
+});
+const TRAY_ACCOUNT_WITH_MENTIONS_DESCRIPTOR = msg({
+	message: '{label} · {count}',
+	comment:
+		'Tray menu account item with unread mentions. {label} is the account name, {count} is the number of mentions.',
+});
+const JUMP_LIST_CHOOSE_ACCOUNT_DESCRIPTOR = msg({
+	message: 'Choose an account',
+	comment: 'Windows jump-list task title. Opens the full-screen account picker.',
+});
+const JUMP_LIST_CHOOSE_ACCOUNT_DESCRIPTION_DESCRIPTOR = msg({
+	message: 'Switch to another signed-in account',
+	comment: 'Windows jump-list task description (tooltip text) for the Choose an account action.',
 });
 const OPEN_NOTIFICATION_DESCRIPTOR = msg({
 	message: 'Open',
@@ -424,7 +484,7 @@ const APP_LOAD_FAILED_TITLE_DESCRIPTOR = msg({
 		'Title of the native dialog shown when the desktop app has repeatedly failed to load because it cannot reach the servers.',
 });
 const APP_LOAD_FAILED_MESSAGE_DESCRIPTOR = msg({
-	message: "{appName} can't reach its servers. It will keep trying in the background.",
+	message: "{appName} can't connect to its servers. It will keep trying in the background.",
 	comment:
 		'Body of the native dialog shown when the desktop app has repeatedly failed to load. {appName} is the desktop app name (typically Fluxer). The app keeps retrying on its own while the dialog is open.',
 });
@@ -438,6 +498,174 @@ const LINUX_ENTRY_COMMENT_DESCRIPTOR = msg({
 	comment:
 		'Comment of the Linux .desktop entry. One-line app description shown as a tooltip in Linux launchers and software centres. VoIP is voice over IP; keep the term if it is used untranslated in your language.',
 });
+const SERVICES_DESCRIPTOR = msg({
+	message: 'Services',
+	context: 'macos-app-menu',
+	comment: 'macOS app menu submenu that lists system Services for the selected text. Use the standard macOS term.',
+});
+const HIDE_OTHERS_DESCRIPTOR = msg({
+	message: 'Hide others',
+	comment: 'macOS app menu item that hides every other app window. Use the standard macOS term.',
+});
+const SHOW_ALL_DESCRIPTOR = msg({
+	message: 'Show all',
+	context: 'macos-app-menu',
+	comment: 'macOS app menu item that shows the windows of every hidden app again. Use the standard macOS term.',
+});
+const BRING_ALL_TO_FRONT_DESCRIPTOR = msg({
+	message: 'Bring all to front',
+	comment:
+		'macOS Window menu item that brings every window of the desktop app to the front. Use the standard macOS term.',
+});
+const TRAY_TOOLTIP_WITH_UNREAD_DESCRIPTOR = msg({
+	message: '{appName} - {description}',
+	comment:
+		'Tooltip on the desktop tray or menu bar icon while there are unread messages. {appName} is the desktop app name (typically Fluxer). {description} is the unread summary, such as "Unread messages: 3". Change the separator only if your language needs it.',
+});
+const QUICK_CSS_WINDOW_TITLE_DESCRIPTOR = msg({
+	message: '{appName} | Quick CSS',
+	comment:
+		'Title of the desktop window that holds the popped out Quick CSS editor. {appName} is the desktop app name (typically Fluxer). Use the same term for Quick CSS as in Settings > Themes.',
+});
+const SAVE_DIALOG_ALL_FILES_DESCRIPTOR = msg({
+	message: 'All files',
+	comment: 'File type filter in the desktop save dialog on Windows and Linux that shows files of any type.',
+});
+const SAVE_DIALOG_FILE_TYPE_DESCRIPTOR = msg({
+	message: '{extension} file',
+	comment:
+		'File type filter in the desktop save dialog on Windows and Linux. {extension} is an uppercase file extension such as PNG or PDF.',
+});
+const SPLASH_WINDOW_TITLE_DESCRIPTOR = msg({
+	message: '{appName} Updater',
+	comment:
+		'Title of the small desktop window that checks for and installs updates before the app opens. {appName} is the desktop app name (typically Fluxer).',
+});
+const SPLASH_CHECKING_FOR_UPDATES_DESCRIPTOR = msg({
+	message: 'Checking for updates…',
+	comment: 'Status line in the desktop update window shown while the app looks for updates before it opens.',
+});
+const SPLASH_DOWNLOADING_UPDATES_DESCRIPTOR = msg({
+	message: 'Downloading update {current} of {total}…',
+	comment:
+		'Status line in the desktop update window while update packages download. {current} is the package being downloaded and {total} is the number of packages. Both are already formatted numbers.',
+});
+const SPLASH_INSTALLING_UPDATES_DESCRIPTOR = msg({
+	message: 'Installing update {current} of {total}…',
+	comment:
+		'Status line in the desktop update window while update packages install. {current} is the package being installed and {total} is the number of packages. Both are already formatted numbers.',
+});
+const SPLASH_VERIFYING_DESCRIPTOR = msg({
+	message: 'Verifying files…',
+	comment: 'Status line in the desktop update window while downloaded update files are checked.',
+});
+const SPLASH_DOWNLOAD_STALLED_DESCRIPTOR = msg({
+	message: 'Download stalled. Retrying in {seconds} sec…',
+	comment:
+		'Status line in the desktop update window when an update download stopped making progress. {seconds} counts down each second. Use the short unit for seconds so the text reads well for any number, because plural forms are not available here.',
+});
+const SPLASH_UPDATE_FAILED_DESCRIPTOR = msg({
+	message: 'Update failed. Retrying in {seconds} sec…',
+	comment:
+		'Status line in the desktop update window when an update attempt failed. {seconds} counts down each second. Use the short unit for seconds so the text reads well for any number, because plural forms are not available here.',
+});
+const SPLASH_SHELL_UPDATE_DOWNLOADING_DESCRIPTOR = msg({
+	message: 'Updating {appName}…',
+	comment:
+		'Status line in the desktop update window while a new version of the desktop app downloads. {appName} is the desktop app name (typically Fluxer).',
+});
+const SPLASH_SHELL_UPDATE_RESTARTING_DESCRIPTOR = msg({
+	message: 'Restarting to finish the update…',
+	comment: 'Status line in the desktop update window right before the desktop app restarts to apply an update.',
+});
+const SPLASH_BLOCKED_UPDATE_REQUIRED_DESCRIPTOR = msg({
+	message: 'Update required to continue',
+	comment:
+		'Status line in the desktop update window when the app cannot open until a required update installs. A Retry now button is shown below.',
+});
+const SPLASH_BLOCKED_UPDATE_UNREACHABLE_DESCRIPTOR = msg({
+	message: "Can't reach the {appName} update server",
+	comment:
+		'Status line in the desktop update window when the update server cannot be reached. {appName} is the desktop app name (typically Fluxer).',
+});
+const SPLASH_BLOCKED_SHELL_UPDATE_DESCRIPTOR = msg({
+	message: 'A new version of {appName} is required',
+	comment:
+		'Status line in the desktop update window when this version of the desktop app is too old to continue. A Download update button is shown below. {appName} is the desktop app name (typically Fluxer).',
+});
+const SPLASH_BLOCKED_UNSUPPORTED_BUILD_DESCRIPTOR = msg({
+	message: 'This installation is incomplete. Reinstall {appName}',
+	comment:
+		'Status line in the desktop update window when the installed desktop app is missing files it needs to start. {appName} is the desktop app name (typically Fluxer).',
+});
+const SPLASH_LAUNCHING_DESCRIPTOR = msg({
+	message: 'Starting…',
+	comment: 'Status line in the desktop update window while the desktop app opens after checking for updates.',
+});
+const SPLASH_UNREACHABLE_LAUNCH_DESCRIPTOR = msg({
+	message: 'Starting offline…',
+	comment:
+		'Status line in the desktop update window when the app opens without checking for updates because the update server cannot be reached.',
+});
+const SPLASH_WAITING_LOCAL_NETWORK_DESCRIPTOR = msg({
+	message: 'Waiting for local network permission…',
+	comment:
+		'Status line in the desktop update window on macOS while the system asks the user to allow access to the local network.',
+});
+const SPLASH_DOWNLOAD_AMOUNT_DESCRIPTOR = msg({
+	message: '{received} of {total} MB',
+	comment:
+		'Download progress in the desktop update window. {received} and {total} are already formatted numbers of megabytes. Use the local abbreviation for megabytes.',
+});
+const SPLASH_DOWNLOAD_AMOUNT_WITH_SPEED_DESCRIPTOR = msg({
+	message: '{received} of {total} MB, {speed}',
+	comment:
+		'Download progress with the current speed in the desktop update window. {received} and {total} are already formatted numbers of megabytes. {speed} is a formatted speed such as "2.4 MB/s". Use the local abbreviation for megabytes.',
+});
+const SPLASH_SPEED_MEGABYTES_DESCRIPTOR = msg({
+	message: '{value} MB/s',
+	comment:
+		'Download speed in megabytes per second in the desktop update window. {value} is an already formatted number. Use the local abbreviation.',
+});
+const SPLASH_SPEED_KILOBYTES_DESCRIPTOR = msg({
+	message: '{value} KB/s',
+	comment:
+		'Download speed in kilobytes per second in the desktop update window. {value} is an already formatted number. Use the local abbreviation.',
+});
+const SPLASH_OPEN_LOGS_DESCRIPTOR = msg({
+	message: 'Open logs',
+	comment: 'Small link button in the desktop update window that opens the folder with the desktop app log files.',
+});
+const SPLASH_COPY_DIAGNOSTICS_DESCRIPTOR = msg({
+	message: 'Copy diagnostics',
+	comment:
+		'Small link button in the desktop update window that copies technical details about the update problem to the clipboard, for a support request.',
+});
+const SPLASH_RETRY_NOW_DESCRIPTOR = msg({
+	message: 'Retry now',
+	comment: 'Button in the desktop update window that tries the update again right away.',
+});
+const SPLASH_DOWNLOAD_UPDATE_DESCRIPTOR = msg({
+	message: 'Download update',
+	comment:
+		'Button in the desktop update window that opens the download page for the new version of the desktop app in the browser.',
+});
+const SPLASH_QUIT_DESCRIPTOR = msg({
+	message: 'Quit',
+	context: 'desktop-update-window',
+	comment: 'Button in the desktop update window that closes the desktop app. Imperative verb.',
+});
+const SPLASH_UPDATE_SERVER_UNREACHABLE_DESCRIPTOR = msg({
+	message:
+		"{appName} couldn't reach its update server to download app files. Check your internet connection, proxy or firewall. {appName} keeps retrying.",
+	comment:
+		'Explanation in the desktop update window when the update server cannot be reached and the app cannot open without an update. {appName} is the desktop app name (typically Fluxer).',
+});
+const SPLASH_NOT_ENOUGH_DISK_SPACE_DESCRIPTOR = msg({
+	message: 'Not enough disk space to install the update',
+	comment:
+		'Explanation in the desktop update window when the computer has no free disk space left for the update files.',
+});
 const logger = new Logger('DesktopLocaleBridge');
 type NativeMessage = MessageDescriptor | string;
 
@@ -446,6 +674,9 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.appMenu.preferences': PREFERENCES_DESCRIPTOR,
 	'desktop.appMenu.preferencesPlain': PREFERENCES_2_DESCRIPTOR,
 	'desktop.appMenu.hide': HIDE_DESCRIPTOR,
+	'desktop.appMenu.hideOthers': HIDE_OTHERS_DESCRIPTOR,
+	'desktop.appMenu.showAll': SHOW_ALL_DESCRIPTOR,
+	'desktop.appMenu.services': SERVICES_DESCRIPTOR,
 	'desktop.appMenu.quit': QUIT_DESCRIPTOR,
 	'desktop.appMenu.exit': EXIT_DESCRIPTOR,
 	'desktop.appMenu.file': FILE_DESCRIPTOR,
@@ -473,6 +704,7 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.appMenu.minimize': MINIMIZE_DESCRIPTOR,
 	'desktop.appMenu.zoomWindow': ZOOM_WINDOW_DESCRIPTOR,
 	'desktop.appMenu.close': CLOSE_DESCRIPTOR,
+	'desktop.appMenu.bringAllToFront': BRING_ALL_TO_FRONT_DESCRIPTOR,
 	'desktop.appMenu.help': HELP_DESCRIPTOR,
 	'desktop.appMenu.website': WEBSITE_DESCRIPTOR,
 	'desktop.appMenu.github': 'GitHub',
@@ -502,7 +734,8 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.tray.disconnectFrom': DISCONNECT_FROM_DESCRIPTOR,
 	'desktop.tray.disconnectVoice': DISCONNECT_FROM_VOICE_DESCRIPTOR,
 	'desktop.tray.checkForUpdates': CHECK_FOR_UPDATES_DESCRIPTOR,
-	'desktop.tray.updateNow': UPDATE_APP_NOW_DESCRIPTOR,
+	'desktop.tray.reloadToUpdate': RELOAD_TO_UPDATE_DESCRIPTOR,
+	'desktop.tray.restartToUpdate': RESTART_TO_UPDATE_DESCRIPTOR,
 	'desktop.appMenu.checkForUpdates': CHECK_FOR_UPDATES_MENU_DESCRIPTOR,
 	'desktop.update.availableMessage': UPDATE_AVAILABLE_MESSAGE_DESCRIPTOR,
 	'desktop.update.availableDetail': UPDATE_AVAILABLE_DETAIL_DESCRIPTOR,
@@ -513,6 +746,9 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.update.download': UPDATE_DOWNLOAD_DESCRIPTOR,
 	'desktop.update.manualMessage': UPDATE_MANUAL_MESSAGE_DESCRIPTOR,
 	'desktop.update.manualDetail': UPDATE_MANUAL_DETAIL_DESCRIPTOR,
+	'desktop.update.managedDetail': UPDATE_MANAGED_DETAIL_DESCRIPTOR,
+	'desktop.update.flatpakDetail': UPDATE_FLATPAK_DETAIL_DESCRIPTOR,
+	'desktop.update.openSoftwareCenter': UPDATE_OPEN_SOFTWARE_CENTER_DESCRIPTOR,
 	'desktop.update.upToDateMessage': UPDATE_UP_TO_DATE_MESSAGE_DESCRIPTOR,
 	'desktop.update.upToDateDetail': UPDATE_UP_TO_DATE_DETAIL_DESCRIPTOR,
 	'desktop.update.checkFailedMessage': UPDATE_CHECK_FAILED_MESSAGE_DESCRIPTOR,
@@ -521,6 +757,8 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.update.failedDetail': UPDATE_FAILED_DETAIL_DESCRIPTOR,
 	'desktop.update.stillDownloadingDetail': UPDATE_STILL_DOWNLOADING_DETAIL_DESCRIPTOR,
 	'desktop.tray.copyBuildInfo': COPY_BUILD_INFO_DESCRIPTOR,
+	'desktop.tray.turnOffCustomCss': TURN_OFF_CUSTOM_CSS_DESCRIPTOR,
+	'desktop.tray.turnOnCustomCss': TURN_ON_CUSTOM_CSS_DESCRIPTOR,
 	'desktop.tray.restart': RESTART_DESCRIPTOR,
 	'desktop.tray.quit': QUIT_DESCRIPTOR,
 	'desktop.autostart.portalReason': AUTOSTART_PORTAL_REASON_DESCRIPTOR,
@@ -528,6 +766,14 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.jumpList.openSettingsDescription': OPEN_SETTINGS_2_DESCRIPTOR,
 	'desktop.jumpList.newDirectMessage': NEW_DIRECT_MESSAGE_DESCRIPTOR,
 	'desktop.jumpList.newDirectMessageDescription': COMPOSE_A_NEW_DIRECT_MESSAGE_DESCRIPTOR,
+	'desktop.jumpList.chooseAccount': JUMP_LIST_CHOOSE_ACCOUNT_DESCRIPTOR,
+	'desktop.jumpList.chooseAccountDescription': JUMP_LIST_CHOOSE_ACCOUNT_DESCRIPTION_DESCRIPTOR,
+	'desktop.tray.toolTipWithUnread': TRAY_TOOLTIP_WITH_UNREAD_DESCRIPTOR,
+	'desktop.tray.accounts': TRAY_ACCOUNTS_DESCRIPTOR,
+	'desktop.tray.chooseAccount': TRAY_CHOOSE_ACCOUNT_DESCRIPTOR,
+	'desktop.tray.accountWithHost': TRAY_ACCOUNT_WITH_HOST_DESCRIPTOR,
+	'desktop.tray.accountWithMentions': TRAY_ACCOUNT_WITH_MENTIONS_DESCRIPTOR,
+	'desktop.tray.accountNumbered': TRAY_ACCOUNT_NUMBERED_DESCRIPTOR,
 	'desktop.notifications.open': OPEN_NOTIFICATION_DESCRIPTOR,
 	'desktop.themes.addLocalFiles': ADD_LOCAL_FILES_DESCRIPTOR,
 	'desktop.themes.importFolder': IMPORT_FOLDER_DESCRIPTOR,
@@ -552,6 +798,37 @@ const NATIVE_MESSAGES: Record<string, NativeMessage> = {
 	'desktop.localApp.apiUnavailable': LOCAL_APP_API_UNAVAILABLE_DESCRIPTOR,
 	'desktop.linuxEntry.genericName': LINUX_ENTRY_GENERIC_NAME_DESCRIPTOR,
 	'desktop.linuxEntry.comment': LINUX_ENTRY_COMMENT_DESCRIPTOR,
+	'desktop.quickCss.windowTitle': QUICK_CSS_WINDOW_TITLE_DESCRIPTOR,
+	'desktop.saveDialog.allFiles': SAVE_DIALOG_ALL_FILES_DESCRIPTOR,
+	'desktop.saveDialog.fileType': SAVE_DIALOG_FILE_TYPE_DESCRIPTOR,
+	'desktop.splash.windowTitle': SPLASH_WINDOW_TITLE_DESCRIPTOR,
+	'desktop.splash.checkingForUpdates': SPLASH_CHECKING_FOR_UPDATES_DESCRIPTOR,
+	'desktop.splash.downloadingUpdates': SPLASH_DOWNLOADING_UPDATES_DESCRIPTOR,
+	'desktop.splash.installingUpdates': SPLASH_INSTALLING_UPDATES_DESCRIPTOR,
+	'desktop.splash.verifying': SPLASH_VERIFYING_DESCRIPTOR,
+	'desktop.splash.downloadStalled': SPLASH_DOWNLOAD_STALLED_DESCRIPTOR,
+	'desktop.splash.updateFailed': SPLASH_UPDATE_FAILED_DESCRIPTOR,
+	'desktop.splash.shellUpdateDownloading': SPLASH_SHELL_UPDATE_DOWNLOADING_DESCRIPTOR,
+	'desktop.splash.shellUpdateRestarting': SPLASH_SHELL_UPDATE_RESTARTING_DESCRIPTOR,
+	'desktop.splash.blockedUpdateRequired': SPLASH_BLOCKED_UPDATE_REQUIRED_DESCRIPTOR,
+	'desktop.splash.blockedUpdateUnreachable': SPLASH_BLOCKED_UPDATE_UNREACHABLE_DESCRIPTOR,
+	'desktop.splash.blockedShellUpdate': SPLASH_BLOCKED_SHELL_UPDATE_DESCRIPTOR,
+	'desktop.splash.blockedUnsupportedBuild': SPLASH_BLOCKED_UNSUPPORTED_BUILD_DESCRIPTOR,
+	'desktop.splash.launching': SPLASH_LAUNCHING_DESCRIPTOR,
+	'desktop.splash.unreachableLaunch': SPLASH_UNREACHABLE_LAUNCH_DESCRIPTOR,
+	'desktop.splash.waitingLocalNetwork': SPLASH_WAITING_LOCAL_NETWORK_DESCRIPTOR,
+	'desktop.splash.downloadAmount': SPLASH_DOWNLOAD_AMOUNT_DESCRIPTOR,
+	'desktop.splash.downloadAmountWithSpeed': SPLASH_DOWNLOAD_AMOUNT_WITH_SPEED_DESCRIPTOR,
+	'desktop.splash.speedMegabytes': SPLASH_SPEED_MEGABYTES_DESCRIPTOR,
+	'desktop.splash.speedKilobytes': SPLASH_SPEED_KILOBYTES_DESCRIPTOR,
+	'desktop.splash.openLogs': SPLASH_OPEN_LOGS_DESCRIPTOR,
+	'desktop.splash.copyDiagnostics': SPLASH_COPY_DIAGNOSTICS_DESCRIPTOR,
+	'desktop.splash.copied': COPIED_DESCRIPTOR,
+	'desktop.splash.retryNow': SPLASH_RETRY_NOW_DESCRIPTOR,
+	'desktop.splash.downloadUpdate': SPLASH_DOWNLOAD_UPDATE_DESCRIPTOR,
+	'desktop.splash.quit': SPLASH_QUIT_DESCRIPTOR,
+	'desktop.splash.updateServerUnreachable': SPLASH_UPDATE_SERVER_UNREACHABLE_DESCRIPTOR,
+	'desktop.splash.notEnoughDiskSpace': SPLASH_NOT_ENOUGH_DISK_SPACE_DESCRIPTOR,
 };
 const PLACEHOLDER_PATTERN = /\{(\w+)\}/g;
 

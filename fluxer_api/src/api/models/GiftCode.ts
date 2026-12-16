@@ -3,6 +3,7 @@
 import type {UserID} from '@app/api/BrandedTypes';
 import type {GiftCodeDurationType, GiftCodeRow} from '@app/api/database/types/PaymentTypes';
 import {addMonthsClamp} from '@app/api/stripe/StripeUtils';
+import * as RandomUtils from '@app/api/utils/RandomUtils';
 
 interface GiftCodeDuration {
 	durationType: GiftCodeDurationType;
@@ -115,6 +116,8 @@ export class GiftCode {
 	readonly checkoutSessionId: string | null;
 	readonly revokedAt: Date | null;
 	readonly premiumReversedSeconds: number | null;
+	readonly redeemedGeoipCountryCode: string | null;
+	readonly redeemedBillingCountryCode: string | null;
 	readonly version: number;
 
 	constructor(row: GiftCodeRow) {
@@ -132,6 +135,8 @@ export class GiftCode {
 		this.checkoutSessionId = row.checkout_session_id ?? null;
 		this.revokedAt = row.revoked_at ?? null;
 		this.premiumReversedSeconds = row.premium_reversed_seconds ?? null;
+		this.redeemedGeoipCountryCode = row.redeemed_geoip_country_code ?? null;
+		this.redeemedBillingCountryCode = row.redeemed_billing_country_code ?? null;
 		this.version = row.version;
 	}
 
@@ -150,7 +155,64 @@ export class GiftCode {
 			checkout_session_id: this.checkoutSessionId,
 			revoked_at: this.revokedAt,
 			premium_reversed_seconds: this.premiumReversedSeconds,
+			redeemed_geoip_country_code: this.redeemedGeoipCountryCode,
+			redeemed_billing_country_code: this.redeemedBillingCountryCode,
 			version: this.version,
 		};
 	}
+}
+
+const CODE_LENGTH = 32;
+
+const MAX_GENERATION_ATTEMPTS = 100;
+
+export async function generateUniqueGiftCode(findGiftCode: (code: string) => Promise<unknown>): Promise<string> {
+	for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt++) {
+		const candidate = RandomUtils.randomString(CODE_LENGTH);
+		const exists = await findGiftCode(candidate);
+		if (!exists) {
+			return candidate;
+		}
+	}
+	throw new Error(
+		`Failed to generate unique gift code after ${MAX_GENERATION_ATTEMPTS} attempts. ` +
+			'This may indicate a high collision rate or database issues.',
+	);
+}
+
+export function createGiftCodeRow({
+	code,
+	durationType,
+	durationQuantity,
+	createdByUserId,
+	createdAt,
+	durationMonths = null,
+	paymentIntentId = null,
+	checkoutSessionId = null,
+}: {
+	code: string;
+	durationType: GiftCodeDurationType;
+	durationQuantity: number;
+	createdByUserId: UserID;
+	createdAt: Date;
+	durationMonths?: number | null;
+	paymentIntentId?: string | null;
+	checkoutSessionId?: string | null;
+}): GiftCodeRow {
+	return {
+		code,
+		duration_type: durationType,
+		duration_quantity: durationQuantity,
+		duration_months: durationMonths,
+		created_at: createdAt,
+		created_by_user_id: createdByUserId,
+		redeemed_at: null,
+		redeemed_by_user_id: null,
+		stripe_payment_intent_id: paymentIntentId,
+		visionary_sequence_number: null,
+		checkout_session_id: checkoutSessionId,
+		redeemed_geoip_country_code: null,
+		redeemed_billing_country_code: null,
+		version: 1,
+	};
 }

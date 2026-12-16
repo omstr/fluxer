@@ -13,12 +13,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const DEVELOPMENT_PACKAGE_ORIGIN: &str = "http://localhost:48780";
+pub const DEVELOPMENT_PACKAGE_ORIGIN: &str = "http://127.0.0.1:48780";
 const PKGS_ROOT_ENV: &str = "FLUXER_DEV_PKGS_ROOT";
 const PKGS_CONTAINER: &str = "fluxer-dev-pkgs";
 const PKGS_IMAGE: &str = "nginx:1.28";
 const PKGS_PUBLISH: &str = "127.0.0.1:48780:80";
-const PKGS_PROBE_ORIGIN: &str = "http://127.0.0.1:48780";
 const PKGS_CONTAINER_ROOT: &str = "/srv/pkgs";
 const PKGS_CONTAINER_CONFIG: &str = "/etc/nginx/conf.d/default.conf";
 const PKGS_NGINX_CONFIG: &str = "server {
@@ -104,18 +103,9 @@ pub fn host_module_platform() -> Result<&'static str> {
 }
 
 pub fn rfc3339_utc(now: SystemTime) -> String {
-    let seconds = now
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0);
-    let (year, month, day) = crate::desktop::civil_from_days((seconds / 86_400) as i64);
-    let second_of_day = seconds % 86_400;
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        second_of_day / 3600,
-        (second_of_day % 3600) / 60,
-        second_of_day % 60
-    )
+    chrono::DateTime::<chrono::Utc>::from(now)
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
 }
 
 fn run_ci_step(step: &str, cwd: &Path, env: Vec<(String, Option<String>)>) -> Result<()> {
@@ -223,8 +213,8 @@ fn stage_channel_manifest(
                 "WORKDIR".to_owned(),
                 Some(modules_workdir().display().to_string()),
             ),
-            ("CHANNEL".to_owned(), Some(target.channel.clone())),
-            ("VERSION".to_owned(), Some(stamp.version.clone())),
+            ("BUILD_CHANNEL".to_owned(), Some(target.channel.clone())),
+            ("BUILD_VERSION".to_owned(), Some(stamp.version.clone())),
             ("PUB_DATE".to_owned(), Some(stamp.pub_date.clone())),
             ("DESKTOP_MODULE_ONLY".to_owned(), Some("1".to_owned())),
             ("PLATFORM".to_owned(), Some(target.platform.clone())),
@@ -251,11 +241,7 @@ fn sha256_file(path: &Path) -> Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -565,7 +551,7 @@ pub fn ensure_pkgs_server() -> Result<()> {
 
 fn verify_served_manifest(target: &ModuleCoordinate, metadata_version: u64) -> Result<()> {
     let url = format!(
-        "{PKGS_PROBE_ORIGIN}/desktop/{}/{}/{}/{CHANNEL_MANIFEST_NAME}",
+        "{DEVELOPMENT_PACKAGE_ORIGIN}/desktop/{}/{}/{}/{CHANNEL_MANIFEST_NAME}",
         target.channel, target.platform, target.arch
     );
     let mut last = String::new();

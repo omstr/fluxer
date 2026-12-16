@@ -33,13 +33,9 @@ import type {VoiceAvailabilityService} from '@app/api/voice/VoiceAvailabilitySer
 import type {WebhookRepository} from '@app/api/webhook/WebhookRepository';
 import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {TEXT_THREAD_PARENT_CHANNEL_TYPES} from '@fluxer/constants/src/ThreadConstants';
+import type {TypingCooldownResponse} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
 import type {IRateLimitService} from '@pkgs/rate_limit/src/IRateLimitService';
 import type {IVirusScanService} from '@pkgs/virus_scan/src/IVirusScanService';
-
-interface TypingCooldown {
-	message_send_cooldown_ms?: number;
-	thread_create_cooldown_ms?: number;
-}
 
 interface SlowmodeState {
 	rateLimitPerUser: number;
@@ -95,6 +91,7 @@ export class ChannelService {
 			storageService,
 			purgeQueue,
 			workerService,
+			guildAuditLogService,
 		});
 		const messagePersistenceService = new MessagePersistenceService(
 			channelRepository,
@@ -204,7 +201,7 @@ export class ChannelService {
 		user: User;
 		viewer: ThreadViewer;
 		auth: AuthenticatedChannel;
-	}): Promise<TypingCooldown | null> {
+	}): Promise<TypingCooldownResponse | null> {
 		const {channel, guild} = auth;
 		if (!guild || user.isBot || !viewerActive(viewer, guild.id)) return null;
 		const createsThreads = TEXT_THREAD_PARENT_CHANNEL_TYPES.has(channel.type);
@@ -226,7 +223,6 @@ export class ChannelService {
 			identifier,
 			maxAttempts: 1,
 			windowMs,
-			algorithm: 'leaky_bucket',
 		});
 		return Math.max(0, peek.resetTime.getTime() - Date.now());
 	}
@@ -254,7 +250,6 @@ export class ChannelService {
 			identifier: `${bucket}:${channelId}:${user.id}`,
 			maxAttempts: 1,
 			windowMs: rateLimitPerUser * 1000,
-			algorithm: 'leaky_bucket',
 		});
 		const retryAfterMs = Math.max(0, peek.resetTime.getTime() - Date.now());
 		return {

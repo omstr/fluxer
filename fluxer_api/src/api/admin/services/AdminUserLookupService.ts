@@ -17,7 +17,7 @@ interface AdminUserLookupServiceDeps {
 export class AdminUserLookupService {
 	constructor(private readonly deps: AdminUserLookupServiceDeps) {}
 
-	async lookupUser(data: LookupUserRequest, acls: ReadonlySet<string>) {
+	async lookupUser(data: LookupUserRequest, acls: ReadonlySet<string>, locale?: string) {
 		const {users: userRepository, cache: cacheService, gateway: gatewayService} = this.deps.apiContext.services;
 		if ('user_ids' in data) {
 			const userIds = data.user_ids.map((id) => createUserID(id));
@@ -25,7 +25,7 @@ export class AdminUserLookupService {
 			return {
 				users: await Promise.all(
 					users.map((user) =>
-						mapUserToAdminResponse(user, cacheService, acls, gatewayService, {includeActivities: false}),
+						mapUserToAdminResponse(user, cacheService, acls, locale, gatewayService, {includeActivities: true}),
 					),
 				),
 			};
@@ -51,7 +51,7 @@ export class AdminUserLookupService {
 			user = (await this.findPersonByBareUsername(query)) ?? (await userRepository.findByStripeSubscriptionId(query));
 		}
 		return {
-			users: user ? [await mapUserToAdminResponse(user, cacheService, acls, gatewayService)] : [],
+			users: user ? [await mapUserToAdminResponse(user, cacheService, acls, locale, gatewayService)] : [],
 		};
 	}
 

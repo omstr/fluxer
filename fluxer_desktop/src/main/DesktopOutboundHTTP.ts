@@ -16,7 +16,10 @@ import {
 	resolveDesktopSessionProxy,
 	sendThroughDesktopSession,
 } from '@electron/main/DesktopSessionHTTP';
-import {resolveDesktopTrustedCertificates} from '@electron/main/DesktopTrustedCertificates';
+import {
+	forgetDesktopTrustedCertificates,
+	resolveDesktopTrustedCertificates,
+} from '@electron/main/DesktopTrustedCertificates';
 import {normalizeHTTPNetworkOrigin} from '@fluxer/instance_bootstrap/src/NetworkOrigin';
 import {isPublicIpAddress, parseIpAddress} from '@fluxer/ip_utils/src/IpAddress';
 
@@ -28,8 +31,6 @@ const DESKTOP_OUTBOUND_HTTP_RESOLUTION_TIMEOUT_MS = 10_000;
 const DESKTOP_OUTBOUND_HTTP_MAX_TARGET_URL_BYTES = 16 * 1024;
 const DESKTOP_OUTBOUND_HTTP_MAX_REDIRECT_LOCATION_BYTES = 4096;
 const DESKTOP_OUTBOUND_HTTP_MAX_ORIGINS = 2048;
-const DESKTOP_OUTBOUND_HTTP_MAX_ORIGIN_REQUESTS_IN_FLIGHT = 128;
-const DESKTOP_OUTBOUND_HTTP_MAX_IN_FLIGHT_PER_SERVICE = 64;
 const DESKTOP_OUTBOUND_HTTP_MAX_PENDING_RESOLUTIONS = 64;
 const DESKTOP_OUTBOUND_HTTP_MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 const DESKTOP_OUTBOUND_HTTP_STALE_SOCKET_ATTEMPTS = 1;
@@ -57,8 +58,6 @@ const DESKTOP_OUTBOUND_HTTP_CAPACITY_MESSAGE = 'Too many downloads are already i
 
 const DesktopOutboundBlockReason = Object.freeze({
 	INSECURE_TRANSPORT: 'insecure-transport',
-	INVALID_TARGET: 'invalid-target',
-	LOOKUP_HOSTNAME_MISMATCH: 'lookup-hostname-mismatch',
 	NON_PUBLIC_ADDRESS: 'non-public-address',
 	NO_USABLE_ADDRESS: 'no-usable-address',
 	RESOLUTION_FAILED: 'resolution-failed',
@@ -115,7 +114,6 @@ export interface DesktopOutboundHTTPRequest {
 	readonly maximumRequestBodyBytes?: number;
 	readonly method: string;
 	readonly originTrust: DesktopOriginTrust;
-	readonly serviceName: string;
 	readonly signal: AbortSignal | null;
 	readonly timeoutMs: number;
 	readonly url: string;
@@ -138,6 +136,7 @@ interface DesktopOutboundGETRequest {
 	readonly context: string;
 	readonly timeoutMs: number;
 	readonly url: URL;
+	readonly signal?: AbortSignal | null;
 }
 
 export interface DesktopOutboundHTTPMessage {
@@ -381,13 +380,9 @@ function absoluteLookupHostname(hostname: string): string {
 	return hostname;
 }
 
-export function createPinnedHostLookup(
-	hostname: string,
-	pinned: PinnedAddress | ReadonlyArray<PinnedAddress>,
-): LookupFunction {
+function createPinnedHostLookup(hostname: string, pinned: ReadonlyArray<PinnedAddress>): LookupFunction {
 	const expected = normalizeLookupHostname(hostname);
-	const addresses: ReadonlyArray<PinnedAddress> = Array.isArray(pinned) ? pinned : [pinned as PinnedAddress];
-	const primary = addresses[0];
+	const primary = pinned[0];
 	return (requestedHostname, options, callback) => {
 		process.nextTick(() => {
 			if (normalizeLookupHostname(requestedHostname) !== expected) {
@@ -395,7 +390,7 @@ export function createPinnedHostLookup(
 				return;
 			}
 			if (options.all === true) {
-				(callback as unknown as (error: null, addresses: ReadonlyArray<PinnedAddress>) => void)(null, addresses);
+				callback(null, [...pinned]);
 				return;
 			}
 			callback(null, primary.address, primary.family);
@@ -567,11 +562,30 @@ interface DesktopProxiedSend {
 	readonly body: Uint8Array | Readable | null;
 	readonly headers: Readonly<Record<string, string>>;
 	readonly method: string;
-	readonly release: () => void;
+	readonly release?: () => void;
 	readonly signal: AbortSignal | null;
 	readonly target: URL;
 	readonly timeout: () => Error;
 	readonly timeoutMs: number;
+}
+
+interface DesktopSecureAgents {
+	readonly request: https.Agent;
+	readonly originRequest: https.Agent;
+}
+
+const UNTRUSTED_CERTIFICATE_CODES = new Set([
+	'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+	'UNABLE_TO_GET_ISSUER_CERT',
+	'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+	'SELF_SIGNED_CERT_IN_CHAIN',
+	'DEPTH_ZERO_SELF_SIGNED_CERT',
+	'CERT_UNTRUSTED',
+]);
+
+function isUntrustedCertificateError(error: unknown): boolean {
+	const code = (error as NodeJS.ErrnoException | null)?.code;
+	return typeof code === 'string' && UNTRUSTED_CERTIFICATE_CODES.has(code);
 }
 
 export class DesktopOutboundHTTP {
@@ -579,21 +593,16 @@ export class DesktopOutboundHTTP {
 		keepAlive: true,
 		maxSockets: DESKTOP_OUTBOUND_HTTP_MAX_SOCKETS,
 	});
-	private readonly httpsAgent: https.Agent;
-	private readonly originRequestHttpAgent = new HappyEyeballsHttpAgent({
-		keepAlive: true,
-		maxSockets: DESKTOP_OUTBOUND_HTTP_MAX_IN_FLIGHT_PER_SERVICE,
-	});
-	private readonly originRequestHttpsAgent: https.Agent;
+	private readonly originRequestHttpAgent = new HappyEyeballsHttpAgent({keepAlive: true});
+	private readonly trustedCertificates: ReadonlyArray<string> | undefined;
+	private secureAgents: DesktopSecureAgents | null = null;
 	private readonly bindings = new Map<string, DesktopOriginAddressBinding>();
 	private readonly pendingBindings = new Map<string, DesktopPendingOriginBinding>();
 	private readonly registeredRequirements = new Map<string, DesktopAddressRequirement>();
-	private readonly originRequestsInFlightByService = new Map<string, number>();
 	private readonly resolveHostAddresses: DesktopHostAddressResolver;
 	private readonly resolveProxy: DesktopProxyResolver;
 	private readonly sendThroughSession: DesktopSessionHTTPSender;
 	private inFlight = 0;
-	private originRequestsInFlight = 0;
 	private activeResolutions = 0;
 	private acceptingRequests = true;
 
@@ -601,18 +610,7 @@ export class DesktopOutboundHTTP {
 		this.resolveHostAddresses = options.resolveHostAddresses ?? lookupAllAddresses;
 		this.resolveProxy = options.resolveProxy ?? resolveDesktopSessionProxy;
 		this.sendThroughSession = options.sendThroughSession ?? sendThroughDesktopSession;
-		const certificates = options.trustedCertificates ?? resolveDesktopTrustedCertificates();
-		const trust = certificates.length > 0 ? {ca: [...certificates]} : {};
-		this.httpsAgent = new HappyEyeballsHttpsAgent({
-			keepAlive: true,
-			maxSockets: DESKTOP_OUTBOUND_HTTP_MAX_SOCKETS,
-			...trust,
-		});
-		this.originRequestHttpsAgent = new HappyEyeballsHttpsAgent({
-			keepAlive: true,
-			maxSockets: DESKTOP_OUTBOUND_HTTP_MAX_IN_FLIGHT_PER_SERVICE,
-			...trust,
-		});
+		this.trustedCertificates = options.trustedCertificates;
 	}
 
 	public async get(request: DesktopOutboundGETRequest): Promise<DesktopOutboundHTTPMessage> {
@@ -714,10 +712,13 @@ export class DesktopOutboundHTTP {
 		return this.registeredRequirements.has(requireDesktopHTTPOrigin(origin));
 	}
 
-	public registeredCleartextOrigins(): Array<string> {
+	public registeredInstanceOrigins(): Array<string> {
 		const origins: Array<string> = [];
 		for (const [origin, requirement] of this.registeredRequirements) {
-			if (requirement === DesktopAddressRequirement.ANY && origin.startsWith('http://')) {
+			if (
+				origin.startsWith('https://') ||
+				(requirement === DesktopAddressRequirement.ANY && origin.startsWith('http://'))
+			) {
 				origins.push(origin);
 			}
 		}
@@ -774,18 +775,50 @@ export class DesktopOutboundHTTP {
 		return (binding.addresses.find((address) => address.family === 4) ?? binding.address).address;
 	}
 
+	private async getSecureAgents(): Promise<DesktopSecureAgents> {
+		if (this.secureAgents !== null) {
+			return this.secureAgents;
+		}
+		this.requireAdmission();
+		const certificates = this.trustedCertificates ?? (await resolveDesktopTrustedCertificates());
+		this.requireAdmission();
+		if (this.secureAgents !== null) return this.secureAgents;
+		const trust = certificates.length > 0 ? {ca: [...certificates]} : {};
+		this.secureAgents = {
+			request: new HappyEyeballsHttpsAgent({
+				keepAlive: true,
+				maxSockets: DESKTOP_OUTBOUND_HTTP_MAX_SOCKETS,
+				...trust,
+			}),
+			originRequest: new HappyEyeballsHttpsAgent({
+				keepAlive: true,
+				...trust,
+			}),
+		};
+		return this.secureAgents;
+	}
+
+	private forgetTrust(): void {
+		if (this.trustedCertificates !== undefined || this.secureAgents === null || !forgetDesktopTrustedCertificates()) {
+			return;
+		}
+		this.secureAgents.request.destroy();
+		this.secureAgents.originRequest.destroy();
+		this.secureAgents = null;
+	}
+
 	public cleanup(): void {
 		if (!this.acceptingRequests) {
 			return;
 		}
 		this.acceptingRequests = false;
 		this.httpAgent.destroy();
-		this.httpsAgent.destroy();
 		this.originRequestHttpAgent.destroy();
-		this.originRequestHttpsAgent.destroy();
+		this.secureAgents?.request.destroy();
+		this.secureAgents?.originRequest.destroy();
+		this.secureAgents = null;
 		this.bindings.clear();
 		this.registeredRequirements.clear();
-		this.originRequestsInFlightByService.clear();
 	}
 
 	private async routesDirect(url: URL): Promise<boolean> {
@@ -797,12 +830,15 @@ export class DesktopOutboundHTTP {
 			body: null,
 			headers: {},
 			method: 'GET',
-			signal: null,
+			signal: request.signal ?? null,
 			target: request.url,
 			timeout: () => new DesktopOutboundHTTPTimeoutError(),
 			timeoutMs: request.timeoutMs,
 			release,
 		}).catch((error: unknown) => {
+			if (request.signal?.aborted === true) {
+				throw new DesktopOutboundHTTPRequestAbortedError(request.url.toString());
+			}
 			if (error instanceof DesktopOutboundHTTPTimeoutError) {
 				throw error;
 			}
@@ -815,15 +851,6 @@ export class DesktopOutboundHTTP {
 		request: DesktopOutboundHTTPRequest,
 		target: URL,
 	): Promise<DesktopOutboundHTTPMessage> {
-		this.acquireSlot(request.serviceName);
-		let released = false;
-		const release = (): void => {
-			if (released) {
-				return;
-			}
-			released = true;
-			this.releaseSlot(request.serviceName);
-		};
 		return this.sendProxied({
 			body: this.proxiedRequestBody(request),
 			headers: requestHeaders(request.headers),
@@ -832,7 +859,6 @@ export class DesktopOutboundHTTP {
 			target,
 			timeout: () => new DesktopOutboundHTTPRequestTimeoutError(target.toString(), request.timeoutMs),
 			timeoutMs: request.timeoutMs,
-			release,
 		}).catch((error: unknown) => {
 			if (request.signal?.aborted === true) {
 				throw new DesktopOutboundHTTPRequestAbortedError(target.toString());
@@ -856,7 +882,7 @@ export class DesktopOutboundHTTP {
 		timer.unref();
 		const settle = (): void => {
 			clearTimeout(timer);
-			release();
+			release?.();
 		};
 		try {
 			const response = await this.sendThroughSession({
@@ -935,36 +961,68 @@ export class DesktopOutboundHTTP {
 		]);
 	}
 
-	private issue(
+	private async issue(
 		request: DesktopOutboundGETRequest,
 		pinned: ReadonlyArray<PinnedAddress>,
 		release: () => void,
 	): Promise<DesktopOutboundHTTPMessage> {
+		let agent: http.Agent;
+		try {
+			agent = request.url.protocol === 'https:' ? (await this.getSecureAgents()).request : this.httpAgent;
+			this.requireAdmission();
+		} catch (error) {
+			release();
+			throw error;
+		}
 		return new Promise<DesktopOutboundHTTPMessage>((resolve, reject) => {
 			const secure = request.url.protocol === 'https:';
 			const transport = secure ? https : http;
-			const clientRequest = transport.request(request.url, {
-				agent: secure ? this.httpsAgent : this.httpAgent,
+			const connection = new AbortController();
+			const connectionOptions = {
+				agent,
+				connectionSignal: connection.signal,
 				lookup: createPinnedHostLookup(request.url.hostname, pinned),
 				method: 'GET',
-			});
+			};
+			const clientRequest = transport.request(request.url, connectionOptions);
 			const deadline = setTimeout(() => {
-				clientRequest.destroy(new DesktopOutboundHTTPTimeoutError());
+				const error = new DesktopOutboundHTTPTimeoutError();
+				clientRequest.destroy(error);
+				connection.abort(error);
 			}, request.timeoutMs);
 			deadline.unref();
 			let settled = false;
+			const onAbort = (): void => {
+				const error = new DesktopOutboundHTTPRequestAbortedError(request.url.toString());
+				clientRequest.destroy(error);
+				connection.abort(error);
+			};
 			const settle = (): void => {
 				if (settled) {
 					return;
 				}
 				settled = true;
 				clearTimeout(deadline);
+				request.signal?.removeEventListener('abort', onAbort);
 				release();
 			};
+			if (request.signal != null) {
+				if (request.signal.aborted) {
+					settle();
+					clientRequest.destroy();
+					reject(new DesktopOutboundHTTPRequestAbortedError(request.url.toString()));
+					return;
+				}
+				request.signal.addEventListener('abort', onAbort);
+			}
 			clientRequest.on('error', (error) => {
 				settle();
 				if (error instanceof DesktopOutboundHTTPTimeoutError) {
 					reject(error);
+					return;
+				}
+				if (request.signal?.aborted === true) {
+					reject(new DesktopOutboundHTTPRequestAbortedError(request.url.toString()));
 					return;
 				}
 				logger.warn('Outbound request failed', {context: request.context, hostname: request.url.hostname, error});
@@ -1085,46 +1143,23 @@ export class DesktopOutboundHTTP {
 		}
 	}
 
-	private acquireSlot(serviceName: string): void {
-		if (this.originRequestsInFlight >= DESKTOP_OUTBOUND_HTTP_MAX_ORIGIN_REQUESTS_IN_FLIGHT) {
-			throw new DesktopOutboundHTTPCapacityError('in-flight request');
-		}
-		const perService = this.originRequestsInFlightByService.get(serviceName) ?? 0;
-		if (perService >= DESKTOP_OUTBOUND_HTTP_MAX_IN_FLIGHT_PER_SERVICE) {
-			throw new DesktopOutboundHTTPCapacityError(`in-flight request for ${serviceName}`);
-		}
-		this.originRequestsInFlight += 1;
-		this.originRequestsInFlightByService.set(serviceName, perService + 1);
-	}
-
-	private releaseSlot(serviceName: string): void {
-		this.originRequestsInFlight -= 1;
-		const perService = (this.originRequestsInFlightByService.get(serviceName) ?? 1) - 1;
-		if (perService <= 0) {
-			this.originRequestsInFlightByService.delete(serviceName);
-		} else {
-			this.originRequestsInFlightByService.set(serviceName, perService);
-		}
-	}
-
-	private issueOriginRequest(
+	private async issueOriginRequest(
 		request: DesktopOutboundHTTPRequest,
 		target: URL,
 		binding: DesktopOriginAddressBinding,
 	): Promise<DesktopOutboundHTTPMessage> {
-		this.acquireSlot(request.serviceName);
-		let released = false;
-		const release = (): void => {
-			if (released) {
-				return;
-			}
-			released = true;
-			this.releaseSlot(request.serviceName);
-		};
+		const agent =
+			target.protocol === 'https:' ? (await this.getSecureAgents()).originRequest : this.originRequestHttpAgent;
+		this.requireAdmission();
 		return new Promise<DesktopOutboundHTTPMessage>((resolve, reject) => {
 			let attemptsRemaining = isReplayableRequest(request) ? DESKTOP_OUTBOUND_HTTP_STALE_SOCKET_ATTEMPTS : 0;
 			let active: http.ClientRequest | null = null;
 			let terminated = false;
+			const connection = new AbortController();
+			const destroyActive = (error: Error): void => {
+				active?.destroy(error);
+				connection.abort(error);
+			};
 			const releaseUnconnectedBinding = (): void => {
 				const socket = active?.socket;
 				if (socket == null || socket.connecting) {
@@ -1134,22 +1169,18 @@ export class DesktopOutboundHTTP {
 			const timeout = setTimeout(() => {
 				terminated = true;
 				releaseUnconnectedBinding();
-				active?.destroy(new DesktopOutboundHTTPRequestTimeoutError(target.toString(), request.timeoutMs));
+				destroyActive(new DesktopOutboundHTTPRequestTimeoutError(target.toString(), request.timeoutMs));
 			}, request.timeoutMs);
 			timeout.unref();
 			const onAbort = (): void => {
 				terminated = true;
 				releaseUnconnectedBinding();
-				active?.destroy(new DesktopOutboundHTTPRequestAbortedError(target.toString()));
+				destroyActive(new DesktopOutboundHTTPRequestAbortedError(target.toString()));
 			};
 			request.signal?.addEventListener('abort', onAbort, {once: true});
 			const settle = (): void => {
 				clearTimeout(timeout);
 				request.signal?.removeEventListener('abort', onAbort);
-				release();
-			};
-			const destroyActive = (error: Error): void => {
-				active?.destroy(error);
 			};
 			if (request.signal?.aborted === true) {
 				settle();
@@ -1158,12 +1189,14 @@ export class DesktopOutboundHTTP {
 			}
 			const attempt = (): void => {
 				const transport = target.protocol === 'https:' ? https : http;
-				const clientRequest = transport.request(target, {
-					agent: target.protocol === 'https:' ? this.originRequestHttpsAgent : this.originRequestHttpAgent,
+				const connectionOptions = {
+					agent,
+					connectionSignal: connection.signal,
 					headers: requestHeaders(request.headers),
 					lookup: createPinnedHostLookup(target.hostname, binding.addresses),
 					method: request.method,
-				});
+				};
+				const clientRequest = transport.request(target, connectionOptions);
 				active = clientRequest;
 				clientRequest.on('error', (error) => {
 					if (
@@ -1179,6 +1212,9 @@ export class DesktopOutboundHTTP {
 					settle();
 					if (isUnreachableAddressError(error)) {
 						this.markBindingUnreachable(binding);
+					}
+					if (isUntrustedCertificateError(error)) {
+						this.forgetTrust();
 					}
 					reject(error);
 				});
